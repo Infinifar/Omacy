@@ -16,6 +16,7 @@ Ui.Panel {
 
   property var shell: null
   property var service: null
+  property Item settingsAnchor: null
   property var settingsScreen: null
   property var draft: []
   property var baselineClasses: []
@@ -43,8 +44,12 @@ Ui.Panel {
     root.pendingClass = ""
   }
 
-  function open() {
+  function open(payload) {
     if (root.opened) return
+    const origin = payload === '{"source":"bar"}' ? root.service?.settingsOrigin : null
+    root.settingsAnchor = origin?.anchor ?? null
+    root.bar = root.settingsAnchor ? origin.bar : null
+    if (root.service) root.service.settingsOrigin = null
     const screenName = Hyprland.focusedMonitor?.name
     root.settingsScreen = Quickshell.screens.find(screen => screen.name === screenName) ?? null
     root.reloadDraft()
@@ -102,9 +107,9 @@ Ui.Panel {
 
   Ui.KeyboardPanel {
     id: panel
-    anchorItem: null
-    bar: null
-    screen: root.settingsScreen
+    anchorItem: root.settingsAnchor
+    bar: root.bar
+    screen: anchorWindow?.screen ?? root.settingsScreen
     owner: root
     open: root.opened
     focusTarget: panel.loadedContent

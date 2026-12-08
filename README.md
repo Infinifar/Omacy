@@ -42,11 +42,11 @@ hl.plugin.load(os.getenv("HOME") .. "/.local/lib/omacy/omacy.so")
 
 ## Choose windows · 指定应用
 
-Right-click the Omacy bar icon to open **Protected apps**. Choose an open app or type its exact App ID, then click **Add**. Remove entries with the × button. **Save and apply** writes the list to `omacy/config.json` and sends it to the renderer. The panel reports when the renderer confirms the active rules. **Cancel** or Escape discards the draft. The left button still toggles protection. With keyboard focus on the widget, the Menu key or Shift+F10 opens the settings.
+Right-click the Omacy bar icon to open **Protected apps** next to the pointer on that display. The panel stays in place while you edit. Choose an open app or type its exact App ID, then click **Add**. Remove entries with the × button. **Save and apply** writes the list to `omacy/config.json` and sends it to the renderer. The panel reports when the renderer confirms the active rules. **Cancel** or Escape discards the draft. The left button still toggles protection. With keyboard focus on the widget, the Menu key or Shift+F10 opens the settings next to the icon.
 
 OmaPlug also opens the same settings panel. Find the enabled Omacy entry and click **OPEN**. This works when the Omacy widget is absent from the bar layout.
 
-右键状态栏图标，或在 OmaPlug 的 Omacy 条目中点击 **OPEN**，即可打开应用名单。可从已打开的应用中选择，也可手动填写 App ID。点击「保存并应用」提交名单。取消或按 Esc 可放弃草稿。
+右键状态栏图标，应用名单会在点击处附近打开，并保持在原处。也可以在 OmaPlug 的 Omacy 条目中点击 **OPEN**。可从已打开的应用中选择，也可手动填写 App ID。点击「保存并应用」提交名单。取消或按 Esc 可放弃草稿。
 
 List the identifiers of open windows without printing their titles or contents. For native Wayland clients, Hyprland exposes the application ID as `class`. Omacy matches the **current** value exactly, including case.
 
@@ -88,7 +88,7 @@ A visible click-through overlay can omit both its input and opaque regions. Omac
 
 ## Update and remove · 更新与回退
 
-If you already use the 0.1.0 renderer, the 0.2.0 settings panel works with that module. Run `omarchy plugin update io.github.infinifar.omacy` to update the shell plugin. If Omarchy 4.6 still has the previous plugin files cached, run `omarchy restart shell` once so it can load the new panel entry.
+The 0.2.x settings panel works with the 0.1.0 renderer. Run `omarchy plugin update io.github.infinifar.omacy` to update the shell plugin. If Omarchy 4.6 still has the previous QML files cached, run `omarchy restart shell` once to load the updated panel.
 
 For updates that change the native module, switch protection off and unload the old module before replacing it. Then update the shell plugin and repeat the build, install and load commands above. A different Hyprland release needs a compatible Omacy revision. An ABI error means that the installed module cannot protect windows in the current session.
 
@@ -145,6 +145,6 @@ For the display test, install labwc (tested with 0.20.3), Bubblewrap, grim, wtyp
 /usr/bin/python3 tests/isolated_display.py --module "$omacy_build/omacy.so"
 ```
 
-Use `--help` for alternative paths to the render node, labwc and the virtual-pointer protocol. The display tests ran in a local isolated compositor. The `omarchy-intel` test VM passed manifest, QML and build checks, but its VMware render node could not allocate buffers for the isolated compositor. Physical mixed-DPI monitors, hardware KMS direct scanout and the installed widget in a live Omarchy shell still need hands-on acceptance. On a real desktop, test the specific Agent class, move a floating editor over it, check both pointer directions and input focus, then switch Omacy off.
+Use `--help` for alternative paths to the render node, labwc and the virtual-pointer protocol. The display tests ran in a local isolated compositor. The `omarchy-intel` test VM passed manifest, QML and build checks, but its VMware render node could not allocate buffers for the isolated compositor. On a physical Omarchy 4.6 desktop with one 1× display, right-click positioning, keeping the panel stationary, Escape and the OmaPlug settings entry were verified in the running shell. Settings placement on mixed-DPI physical monitors or with the bar on a side or bottom edge, and hardware KMS direct scanout, still need hands-on acceptance.
 
 Omacy is an independent MIT-licensed project. Privacy Spotlight inspired the bar interaction. [License](LICENSE) · [Privacy Spotlight](https://github.com/grainfire/omarchy-privacy-spotlight)

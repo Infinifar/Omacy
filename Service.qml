@@ -34,6 +34,8 @@ Item {
   property bool stateError: false
   property string backendStatus: "unavailable"
   property bool confirmedProtection: false
+  // Hand off the click position to the shell's asynchronous panel loader.
+  property var settingsOrigin: null
 
   property bool stateReady: false
   property bool stopping: false
