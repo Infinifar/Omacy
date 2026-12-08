@@ -46,7 +46,9 @@ Right-click the Omacy bar icon to open **Protected apps** next to the pointer on
 
 OmaPlug also opens the same settings panel. Find the enabled Omacy entry and click **OPEN**. This works when the Omacy widget is absent from the bar layout.
 
-右键状态栏图标，应用名单会在点击处附近打开，并保持在原处。也可以在 OmaPlug 的 Omacy 条目中点击 **OPEN**。可从已打开的应用中选择，也可手动填写 App ID。点击「保存并应用」提交名单。取消或按 Esc 可放弃草稿。
+The list previews the first two apps. Use the disclosure button to show the rest and scroll through longer lists. Omacy uses the icon from the local desktop entry when it can match the App ID or class, with a generic icon for unmatched apps.
+
+右键状态栏图标，应用名单会在点击处附近打开，并保持在原处。也可以在 OmaPlug 的 Omacy 条目中点击 **OPEN**。名单默认显示前两项，其余应用可展开并滚动查看。匹配到本机启动器时会显示应用图标。可从已打开的应用中选择，也可手动填写 App ID。点击「保存并应用」提交名单。取消或按 Esc 可放弃草稿。
 
 List the identifiers of open windows without printing their titles or contents. For native Wayland clients, Hyprland exposes the application ID as `class`. Omacy matches the **current** value exactly, including case.
 

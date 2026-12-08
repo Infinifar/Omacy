@@ -49,6 +49,16 @@ TestCase {
     compare(Control.openClasses(windows, ["org.omarchy.agent", "chatgpt"]), ["App.With.Case"])
   }
 
+  function test_protectedAppPreview() {
+    const apps = ["org.omarchy.agent", "chatgpt", "org.kde.kate", "firefox"]
+    compare(Control.protectedAppPreview([], false), { items: [], remaining: 0 })
+    compare(Control.protectedAppPreview(apps.slice(0, 2), false), { items: apps.slice(0, 2), remaining: 0 })
+    compare(Control.protectedAppPreview(apps, false), { items: apps.slice(0, 2), remaining: 2 })
+    compare(Control.protectedAppPreview(apps, true), { items: apps, remaining: 2 })
+    compare(Control.protectedAppPreview(apps.slice(1), false), { items: apps.slice(1, 3), remaining: 1 })
+    compare(apps.length, 4)
+  }
+
   function test_stateAndWire() {
     compare(Control.readState('{"enabled":false,"classes":[]}'), { enabled: false, classes: [] })
     compare(Control.readState('{"enabled":"false","classes":[]}'), null)

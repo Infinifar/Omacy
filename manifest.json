@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.infinifar.omacy",
   "name": "Omacy",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "author": "Infinifar",
   "license": "MIT",
   "description": "Hide selected windows until the pointer returns to them.",

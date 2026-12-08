@@ -1,13 +1,11 @@
 {
   "name": "Omacy 窗口隐私保护",
-  "status.off": "Omacy · 保护已关闭",
-  "status.on": {
-    "other": "Omacy · 保护已开启（%1 个应用类名）"
-  },
-  "status.empty": "Omacy · 保护名单为空",
-  "status.pending": "Omacy · 等待渲染后端确认",
-  "status.unavailable": "Omacy · 渲染后端不可用",
-  "status.unconfirmed": "Omacy · 渲染后端未能确认本次更改",
+  "status.off": "保护已关闭",
+  "status.on": "保护已开启",
+  "status.empty": "尚无生效的保护规则。",
+  "status.pending": "等待渲染后端确认。",
+  "status.unavailable": "渲染后端不可用。",
+  "status.unconfirmed": "渲染后端未能确认本次更改。",
   "config.invalid": "omacy/config.json 中的名单无效，继续使用上一份有效名单。",
   "config.unreadable": "无法读取 omacy/config.json，继续使用上一份有效名单。",
   "state.error": "无法读取或保存 omacy/state.json 中的开关设置。",
@@ -20,6 +18,10 @@
   "settings.add": "添加",
   "settings.remove": "移除 %1",
   "settings.empty": "保护名单为空。",
+  "settings.expandApps": {
+    "other": "展开其余 %1 个应用"
+  },
+  "settings.collapseApps": "收起列表",
   "settings.saving": "正在保存保护名单…",
   "settings.saved": "保护名单已保存。",
   "settings.conflict": "配置已在别处更改。请重新载入名单再保存。",

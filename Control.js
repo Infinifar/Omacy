@@ -58,6 +58,14 @@ function openClasses(toplevels, draft) {
   return available.sort()
 }
 
+function protectedAppPreview(classes, expanded) {
+  const previewSize = 2
+  return {
+    items: expanded ? classes : classes.slice(0, previewSize),
+    remaining: Math.max(0, classes.length - previewSize)
+  }
+}
+
 function readState(text) {
   if (text.length > 65536) return null
   try {

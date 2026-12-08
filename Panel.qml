@@ -20,6 +20,7 @@ Ui.Panel {
   property var settingsScreen: null
   property var draft: []
   property var baselineClasses: []
+  property bool showAllApps: false
   property string revision: ""
   property string saveStatus: ""
   property string pendingClass: ""
@@ -30,10 +31,20 @@ Ui.Panel {
   readonly property bool changedElsewhere: ready && revision !== service.configRevision
   readonly property bool dirty: JSON.stringify(draft) !== JSON.stringify(baselineClasses)
   readonly property var available: opened ? Control.openClasses(Hyprland.toplevels.values, draft) : []
+  readonly property var appPreview: Control.protectedAppPreview(draft, showAllApps)
+  readonly property string protectionStatus: service?.backendStatus ?? "unavailable"
   readonly property var popoutColors: Commons.Color.popups
   readonly property var spacing: Commons.Style.spacing
   readonly property var fontStyle: Commons.Style.font
   readonly property color foreground: popoutColors.text
+
+  function appIcon(appClass) {
+    const entry = DesktopEntries.byId(appClass)
+      ?? DesktopEntries.applications.values.find(candidate => candidate.startupClass === appClass)
+    const icon = entry?.icon ?? ""
+    if (icon.startsWith("/")) return "file://" + icon.split("/").map(encodeURIComponent).join("/")
+    return /^[\w.-]+$/.test(icon) ? Quickshell.iconPath(icon, true) : ""
+  }
 
   function reloadDraft() {
     if (!root.ready) return
@@ -52,6 +63,7 @@ Ui.Panel {
     if (root.service) root.service.settingsOrigin = null
     const screenName = Hyprland.focusedMonitor?.name
     root.settingsScreen = Quickshell.screens.find(screen => screen.name === screenName) ?? null
+    root.showAllApps = false
     root.reloadDraft()
     root.controller.show()
   }
@@ -129,15 +141,130 @@ Ui.Panel {
         anchors.fill: parent
         spacing: root.spacing.md
 
+        RowLayout {
+          Layout.fillWidth: true
+          spacing: root.spacing.md
+
+          Text {
+            Layout.fillWidth: true
+            text: strings.t("settings.title")
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: root.foreground
+            font.family: root.fontStyle.family
+            font.pixelSize: root.fontStyle.subtitle
+            font.bold: true
+          }
+          Text {
+            Layout.maximumWidth: fields.width / 2
+            visible: text !== ""
+            text: root.protectionStatus === "on" || root.protectionStatus === "off"
+              ? strings.t("status." + root.protectionStatus) : ""
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: root.foreground
+            opacity: 0.78
+            font.family: root.fontStyle.family
+            font.pixelSize: root.fontStyle.bodySmall
+          }
+        }
+
         Text {
           Layout.fillWidth: true
-          text: strings.t("settings.title")
+          visible: root.draft.length === 0
+          text: strings.t("settings.empty")
           textFormat: Text.PlainText
           wrapMode: Text.WordWrap
           color: root.foreground
           font.family: root.fontStyle.family
-          font.pixelSize: root.fontStyle.subtitle
-          font.bold: true
+          font.pixelSize: root.fontStyle.body
+        }
+
+        ListView {
+          id: appList
+          Layout.fillWidth: true
+          Layout.fillHeight: true
+          Layout.minimumHeight: 0
+          Layout.preferredHeight: Math.min(count * rowHeight + Math.max(0, count - 1) * spacing, Commons.Style.space(180))
+          visible: count > 0
+          model: root.appPreview.items
+          clip: true
+          spacing: root.spacing.xs
+          boundsBehavior: Flickable.StopAtBounds
+          readonly property real rowHeight: Math.max(root.spacing.controlHeight, Commons.Style.space(30))
+          Controls.ScrollBar.vertical: Controls.ScrollBar {}
+
+          delegate: RowLayout {
+            id: entry
+            required property string modelData
+            required property int index
+            width: appList.width - Commons.Style.space(12)
+            height: appList.rowHeight
+            spacing: root.spacing.md
+
+            Item {
+              Layout.preferredWidth: Commons.Style.space(22)
+              Layout.preferredHeight: Layout.preferredWidth
+
+              Image {
+                id: icon
+                anchors.fill: parent
+                source: root.appIcon(entry.modelData)
+                sourceSize: Qt.size(width * 2, height * 2)
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                visible: status === Image.Ready
+              }
+              Text {
+                anchors.centerIn: parent
+                visible: !icon.visible
+                text: "󰀻"
+                textFormat: Text.PlainText
+                color: root.foreground
+                font.family: root.fontStyle.family
+                font.pixelSize: root.fontStyle.icon
+              }
+            }
+
+            Text {
+              Layout.fillWidth: true
+              text: entry.modelData
+              textFormat: Text.PlainText
+              elide: Text.ElideRight
+              color: root.foreground
+              font.family: root.fontStyle.family
+              font.pixelSize: root.fontStyle.body
+            }
+            Ui.PanelActionButton {
+              iconText: "󰅖"
+              foreground: root.foreground
+              hoverColor: Commons.Color.urgent
+              focusable: true
+              enabled: !root.saving
+              Accessible.name: strings.t("settings.remove").arg(entry.modelData)
+              onActiveFocusChanged: if (activeFocus) appList.positionViewAtIndex(entry.index, ListView.Contain)
+              onClicked: {
+                if (activeFocus) manual.forceActiveFocus()
+                root.draft = root.draft.filter(value => value !== entry.modelData)
+                root.saveStatus = ""
+              }
+            }
+          }
+        }
+
+        Ui.Button {
+          Layout.alignment: Qt.AlignLeft
+          visible: root.appPreview.remaining > 0
+          text: root.showAllApps ? strings.t("settings.collapseApps")
+            : strings.tn("settings.expandApps", root.appPreview.remaining)
+                .arg(Commons.I18n.formatNumber(root.appPreview.remaining))
+          iconText: root.showAllApps ? "󰅃" : "󰅀"
+          foreground: root.foreground
+          focusable: true
+          onClicked: {
+            root.showAllApps = !root.showAllApps
+            if (!root.showAllApps) appList.positionViewAtBeginning()
+          }
         }
 
         Ui.Dropdown {
@@ -185,62 +312,6 @@ Ui.Panel {
 
         Text {
           Layout.fillWidth: true
-          visible: root.draft.length === 0
-          text: strings.t("settings.empty")
-          textFormat: Text.PlainText
-          wrapMode: Text.WordWrap
-          color: root.foreground
-          font.family: root.fontStyle.family
-          font.pixelSize: root.fontStyle.body
-        }
-
-        ListView {
-          id: selected
-          Layout.fillWidth: true
-          Layout.fillHeight: true
-          Layout.minimumHeight: 0
-          Layout.preferredHeight: Math.min(contentHeight, Commons.Style.space(154))
-          visible: root.draft.length > 0
-          model: root.draft
-          clip: true
-          spacing: root.spacing.sm
-          boundsBehavior: Flickable.StopAtBounds
-          Controls.ScrollBar.vertical: Controls.ScrollBar {}
-
-          delegate: RowLayout {
-            id: entry
-            required property string modelData
-            width: selected.width - Commons.Style.space(12)
-            spacing: root.spacing.md
-
-            Text {
-              Layout.fillWidth: true
-              text: entry.modelData
-              textFormat: Text.PlainText
-              elide: Text.ElideRight
-              color: root.foreground
-              font.family: root.fontStyle.family
-              font.pixelSize: root.fontStyle.body
-            }
-            Ui.PanelActionButton {
-              iconText: "󰅖"
-              foreground: root.foreground
-              hoverColor: Commons.Color.urgent
-              focusable: true
-              enabled: !root.saving
-              Accessible.name: strings.t("settings.remove").arg(entry.modelData)
-              onActiveFocusChanged: if (activeFocus) selected.positionViewAtIndex(root.draft.indexOf(entry.modelData), ListView.Contain)
-              onClicked: {
-                if (activeFocus) manual.forceActiveFocus()
-                root.draft = root.draft.filter(value => value !== entry.modelData)
-                root.saveStatus = ""
-              }
-            }
-          }
-        }
-
-        Text {
-          Layout.fillWidth: true
           visible: text !== ""
           text: {
             if (root.saving) return strings.t("settings.saving")
@@ -248,11 +319,11 @@ Ui.Panel {
             if (root.service?.configIssue) return strings.t("config." + root.service.configIssue)
             if (root.saveStatus && root.saveStatus !== "saved") return strings.t("settings." + root.saveStatus)
             if (root.service?.stateError) return strings.t("state.error")
-            const status = root.service?.backendStatus ?? "unavailable"
-            const detail = status === "on"
-              ? strings.tn("status.on", root.service.classes.length).arg(Commons.I18n.formatNumber(root.service.classes.length))
-              : strings.t("status." + status)
-            return root.saveStatus === "saved" ? strings.t("settings.saved") + "\n" + detail : detail
+            const status = root.protectionStatus
+            const detail = status === "on" || status === "off" || (status === "empty" && root.draft.length === 0)
+              ? "" : strings.t("status." + status)
+            if (root.saveStatus !== "saved") return detail
+            return detail ? strings.t("settings.saved") + "\n" + detail : strings.t("settings.saved")
           }
           textFormat: Text.PlainText
           wrapMode: Text.WordWrap
