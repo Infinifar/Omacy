@@ -45,6 +45,19 @@ function readConfig(text) {
   }
 }
 
+function openClasses(toplevels, draft) {
+  const known = new Set(draft)
+  const available = []
+  for (const window of toplevels) {
+    const id = window?.lastIpcObject?.class || window?.wayland?.appId
+    if (!known.has(id) && readClasses([id]) !== null) {
+      known.add(id)
+      available.push(id)
+    }
+  }
+  return available.sort()
+}
+
 function readState(text) {
   if (text.length > 65536) return null
   try {

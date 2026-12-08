@@ -28,8 +28,12 @@ Item {
   property bool preferredEnabled: true
   property var classes: defaultClasses
   property string configIssue: ""
+  property string configRevision: ""
+  readonly property bool savingConfig: readingKind === "save-config"
+  signal configSaveFinished(string result)
   property bool stateError: false
   property string backendStatus: "unavailable"
+  property bool confirmedProtection: false
 
   property bool stateReady: false
   property bool stopping: false
@@ -63,6 +67,19 @@ Item {
     readFile("config")
   }
 
+  function saveConfig(draft, revision) {
+    if (!configReady || stopping || savingConfig) return "busy"
+    if (revision === "" || revision !== configRevision || configDirty || readingKind)
+      return "conflict"
+    const next = Control.readClasses(draft)
+    if (next === null) return "invalid"
+    readingKind = "save-config"
+    readTimeout.restart()
+    reader.exec(["/usr/bin/python3", "-I", "-S", readerPath, readingKind,
+                 configWatcher.path, revision, JSON.stringify(next)])
+    return ""
+  }
+
   function readFile(kind) {
     if (readingKind || stopping) return
     readingKind = kind
@@ -82,12 +99,21 @@ Item {
     const kind = readingKind
     readingKind = ""
     readTimeout.stop()
+    if (kind === "save-config") {
+      if (code === 0) {
+        applyConfig(code, text)
+        configSaveFinished("saved")
+      } else {
+        configSaveFinished(code === 6 ? "conflict" : code === 4 ? "invalid" : "failed")
+      }
+      queueConfigRead()
+      return
+    }
     // The reader emits only validated, bounded UTF-8. Exit 3 means missing,
     // exit 4 means invalid input, and other failures are I/O errors.
-    const missing = code === 3
     if (kind === "state") {
       const state = code === 0 ? Control.readState(text) : null
-      stateError = state === null && !missing
+      stateError = state === null && code !== 3
       if (state !== null) {
         preferredEnabled = state.enabled
         classes = state.classes
@@ -101,9 +127,15 @@ Item {
       reloadTimer.restart()
       return
     }
+    applyConfig(code, text)
+  }
+
+  function applyConfig(code, text) {
+    const missing = code === 3
     configMissing = missing || (code !== 0 && code !== 4)
     const next = missing ? defaultClasses : (code === 0 ? Control.readConfig(text) : null)
     configIssue = next !== null ? "" : (code === 0 || code === 4 ? "invalid" : "unreadable")
+    configRevision = next === null ? "" : missing ? "missing" : Qt.md5(text)
     const changed = next !== null && JSON.stringify(next) !== JSON.stringify(classes)
     if (changed) {
       classes = next
@@ -129,6 +161,7 @@ Item {
 
   function connectionFailed(status) {
     if (stopping) return
+    confirmedProtection = false
     ackTimer.stop()
     pendingSeq = 0
     replyFragment = ""
@@ -178,6 +211,7 @@ Item {
         ackTimer.stop()
         retryDelay = 1000
         backendStatus = result
+        confirmedProtection = result === "on" || result === "empty"
       }
       start = end + 1
     }

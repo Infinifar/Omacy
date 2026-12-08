@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.infinifar.omacy",
   "name": "Omacy",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "Infinifar",
   "license": "MIT",
   "description": "Hide selected windows until the pointer returns to them.",
@@ -13,7 +13,7 @@
   },
   "barWidget": {
     "displayName": "Omacy",
-    "description": "Toggle window privacy and check the renderer status.",
+    "description": "Toggle window privacy and edit the protected app list.",
     "category": "Utility",
     "allowMultiple": false,
     "defaultSection": "right"

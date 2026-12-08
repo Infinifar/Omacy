@@ -36,6 +36,19 @@ TestCase {
     compare(Control.readClasses(heavy), null)
   }
 
+  function test_openAppSuggestions() {
+    const windows = [
+      { lastIpcObject: { class: "chatgpt" }, wayland: { appId: "stale-app-id" } },
+      { lastIpcObject: { class: "chatgpt" } },
+      { lastIpcObject: { class: "org.omarchy.agent" } },
+      { wayland: { appId: "App.With.Case" } },
+      { lastIpcObject: { class: "invalid\n" } },
+      null
+    ]
+    compare(Control.openClasses(windows, ["org.omarchy.agent"]), ["App.With.Case", "chatgpt"])
+    compare(Control.openClasses(windows, ["org.omarchy.agent", "chatgpt"]), ["App.With.Case"])
+  }
+
   function test_stateAndWire() {
     compare(Control.readState('{"enabled":false,"classes":[]}'), { enabled: false, classes: [] })
     compare(Control.readState('{"enabled":"false","classes":[]}'), null)

@@ -42,6 +42,10 @@ hl.plugin.load(os.getenv("HOME") .. "/.local/lib/omacy/omacy.so")
 
 ## Choose windows · 指定应用
 
+Right-click the Omacy bar icon to open **Protected apps**. Choose an open app or type its exact App ID, then click **Add**. Remove entries with the × button. **Save and apply** writes the list to `omacy/config.json` and sends it to the renderer. The panel reports when the renderer confirms the active rules. **Cancel** or Escape discards the draft. The left button still toggles protection. With keyboard focus on the widget, the Menu key or Shift+F10 opens the settings.
+
+右键状态栏图标打开应用名单，可从已打开的应用中选择，也可手动填写 App ID。点击「保存并应用」提交名单。取消或按 Esc 可放弃草稿。
+
 List the identifiers of open windows without printing their titles or contents. For native Wayland clients, Hyprland exposes the application ID as `class`. Omacy matches the **current** value exactly, including case.
 
 ```sh
@@ -82,7 +86,9 @@ A visible click-through overlay can omit both its input and opaque regions. Omac
 
 ## Update and remove · 更新与回退
 
-Switch protection off. For an update, unload the old module before replacing it, update the shell plugin, then repeat the build, install and load commands above. A different Hyprland release needs a compatible Omacy revision. An ABI error means that the installed module cannot protect windows in the current session.
+If you already use the 0.1.0 renderer, the 0.2.0 settings panel works with that module. Run `omarchy plugin update io.github.infinifar.omacy` to update the shell plugin.
+
+For updates that change the native module, switch protection off and unload the old module before replacing it. Then update the shell plugin and repeat the build, install and load commands above. A different Hyprland release needs a compatible Omacy revision. An ABI error means that the installed module cannot protect windows in the current session.
 
 ```sh
 hyprctl plugin unload "$HOME/.local/lib/omacy/omacy.so"
@@ -108,10 +114,14 @@ Run the manifest validator before linting the QML files. Quickshell supplies the
 omarchy plugin validate .
 omacy_imports=$(mktemp -d)
 ln -s "${OMARCHY_PATH:-/usr/share/omarchy}/shell" "$omacy_imports/qs"
-/usr/lib/qt6/bin/qmllint -W 0 -I "$omacy_imports" BarWidget.qml Service.qml Control.js
+/usr/lib/qt6/bin/qmllint -W 0 -I "$omacy_imports" BarWidget.qml SettingsPanel.qml Service.qml Control.js
 unlink "$omacy_imports/qs"
 rmdir "$omacy_imports"
 ```
+
+### Translations · 翻译贡献
+
+Omacy follows **Setup → Region → Language** and ships English and Simplified Chinese. To add a language, copy [`i18n/en.json`](i18n/en.json) to `i18n/<language-tag>.json` using the Omarchy language tag, such as `de` or `pt-BR`. Keep the JSON keys and placeholders such as `%1`, and use the new language’s CLDR plural categories with an `other` form. Partial translations fall back to the base language and English. A pull request can contain only the new JSON file. Include the language tag and the screens you checked in the PR.
 
 ### Display acceptance · 桌面验收
 
