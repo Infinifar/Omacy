@@ -34,7 +34,7 @@ install -Dm755 "$omacy_build/omacy.so" "$omacy_module"
 hyprctl plugin load "$omacy_module"
 ```
 
-To load it on future logins, add the following line to your personal `~/.config/hypr/hyprland.lua` after the Omarchy defaults. To place the switch on the bar later, run `omarchy bar put io.github.infinifar.omacy --section right`.
+To load it on future logins, add the following line to your personal `~/.config/hypr/hyprland.lua` after the Omarchy defaults. The switch defaults to the left side of the centered group. To add it to the bar later, run `omarchy bar put io.github.infinifar.omacy --section centerBegin`.
 
 ```lua
 hl.plugin.load(os.getenv("HOME") .. "/.local/lib/omacy/omacy.so")
@@ -116,7 +116,7 @@ Run the manifest validator before linting the QML files. Quickshell supplies the
 omarchy plugin validate .
 omacy_imports=$(mktemp -d)
 ln -s "${OMARCHY_PATH:-/usr/share/omarchy}/shell" "$omacy_imports/qs"
-/usr/lib/qt6/bin/qmllint -W 0 -I "$omacy_imports" BarWidget.qml SettingsPanel.qml Service.qml Control.js
+/usr/lib/qt6/bin/qmllint -W 0 -I "$omacy_imports" PrivacyWidget.qml Panel.qml Service.qml Control.js
 unlink "$omacy_imports/qs"
 rmdir "$omacy_imports"
 ```

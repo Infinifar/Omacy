@@ -8,8 +8,8 @@
   "description": "Hide selected windows until the pointer returns to them.",
   "kinds": ["bar-widget", "panel", "service"],
   "entryPoints": {
-    "barWidget": "BarWidget.qml",
-    "panel": "SettingsPanel.qml",
+    "barWidget": "PrivacyWidget.qml",
+    "panel": "Panel.qml",
     "service": "Service.qml"
   },
   "barWidget": {
@@ -17,6 +17,6 @@
     "description": "Toggle window privacy and edit the protected app list.",
     "category": "Utility",
     "allowMultiple": false,
-    "defaultSection": "right"
+    "defaultSection": "centerBegin"
   }
 }
