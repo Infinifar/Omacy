@@ -44,7 +44,9 @@ hl.plugin.load(os.getenv("HOME") .. "/.local/lib/omacy/omacy.so")
 
 Right-click the Omacy bar icon to open **Protected apps**. Choose an open app or type its exact App ID, then click **Add**. Remove entries with the × button. **Save and apply** writes the list to `omacy/config.json` and sends it to the renderer. The panel reports when the renderer confirms the active rules. **Cancel** or Escape discards the draft. The left button still toggles protection. With keyboard focus on the widget, the Menu key or Shift+F10 opens the settings.
 
-右键状态栏图标打开应用名单，可从已打开的应用中选择，也可手动填写 App ID。点击「保存并应用」提交名单。取消或按 Esc 可放弃草稿。
+OmaPlug also opens the same settings panel. Find the enabled Omacy entry and click **OPEN**. This works when the Omacy widget is absent from the bar layout.
+
+右键状态栏图标，或在 OmaPlug 的 Omacy 条目中点击 **OPEN**，即可打开应用名单。可从已打开的应用中选择，也可手动填写 App ID。点击「保存并应用」提交名单。取消或按 Esc 可放弃草稿。
 
 List the identifiers of open windows without printing their titles or contents. For native Wayland clients, Hyprland exposes the application ID as `class`. Omacy matches the **current** value exactly, including case.
 

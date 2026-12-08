@@ -12,36 +12,11 @@ Ui.BarWidget {
   readonly property var barApi: bar
   readonly property var service: barApi && barApi.shell ? barApi.shell.serviceFor(moduleName) : null
   readonly property string status: service ? service.backendStatus : "unavailable"
-  readonly property SettingsPanel panel: settingsPanel.item as SettingsPanel
-  readonly property bool opened: panel?.opened === true
-  readonly property bool popoutSwitchClosing: panel?.popoutSwitchClosing === true
   readonly property bool warning: !service || service.configIssue !== "" || service.stateError
       || status === "unavailable" || status === "unconfirmed"
 
-  function open() { panel?.open() }
-  function close() { panel?.close() }
-  function toggle() { panel?.toggle() }
-  function closeForPopoutSwitch() { panel?.closeForPopoutSwitch() }
-
-  function injectPanel() {
-    const target = root.panel
-    if (!target) return
-    target.bar = root.bar
-    target.anchorItem = button
-    target.hostWidget = root
-    target.service = Qt.binding(() => root.service)
-    target.strings = strings
-  }
-  onBarChanged: injectPanel()
-
-  Loader {
-    id: settingsPanel
-    source: Qt.resolvedUrl("SettingsPanel.qml")
-    visible: false
-    onLoaded: {
-      root.injectPanel()
-      Qt.callLater(root.injectPanel)
-    }
+  function toggleSettings() {
+    return barApi?.shell?.toggle(moduleName, "{}") === true
   }
 
   Commons.Translations {
@@ -69,7 +44,7 @@ Ui.BarWidget {
     onTooltipTextChanged: if (tooltipHovered && root.barApi) root.barApi.showTooltip(button, tooltipText)
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.LeftButton && button.pressable) root.service.toggleProtection()
-      if (mouseButton === Qt.RightButton) root.toggle()
+      if (mouseButton === Qt.RightButton) root.toggleSettings()
     }
     Keys.onSpacePressed: if (pressable) root.service.toggleProtection()
     Keys.onReturnPressed: if (pressable) root.service.toggleProtection()
@@ -77,7 +52,7 @@ Ui.BarWidget {
     Keys.onPressed: function(event) {
       if (pressable && (event.key === Qt.Key_Menu
           || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)))) {
-        root.toggle()
+        root.toggleSettings()
         event.accepted = true
       }
     }

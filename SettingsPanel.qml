@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
+import Quickshell
 import Quickshell.Hyprland
 import qs.Commons as Commons
 import qs.Ui as Ui
@@ -13,10 +14,9 @@ Ui.Panel {
   moduleName: "io.github.infinifar.omacy"
   manageIpc: false
 
-  property Item anchorItem: null
-  property Item hostWidget: null
+  property var shell: null
   property var service: null
-  property var strings: null
+  property var settingsScreen: null
   property var draft: []
   property var baselineClasses: []
   property string revision: ""
@@ -32,7 +32,6 @@ Ui.Panel {
   readonly property var popoutColors: Commons.Color.popups
   readonly property var spacing: Commons.Style.spacing
   readonly property var fontStyle: Commons.Style.font
-  readonly property var barApi: bar
   readonly property color foreground: popoutColors.text
 
   function reloadDraft() {
@@ -45,9 +44,19 @@ Ui.Panel {
   }
 
   function open() {
-    if (root.opened || !root.ready || !root.bar || !root.strings) return
+    if (root.opened) return
+    const screenName = Hyprland.focusedMonitor?.name
+    root.settingsScreen = Quickshell.screens.find(screen => screen.name === screenName) ?? null
     root.reloadDraft()
     root.controller.show()
+  }
+
+  function close() {
+    if (!root.opened) return
+    root.controller.hide()
+    Qt.callLater(() => {
+      if (!root.opened) root.shell?.hide(root.moduleName)
+    })
   }
 
   function addClass(value) {
@@ -71,6 +80,9 @@ Ui.Panel {
 
   Connections {
     target: root.service
+    function onConfigReadyChanged() {
+      if (root.opened && !root.dirty) root.reloadDraft()
+    }
     function onConfigRevisionChanged() {
       if (root.opened && !root.dirty && !root.pendingClass && !root.waiting) root.reloadDraft()
     }
@@ -83,11 +95,18 @@ Ui.Panel {
     }
   }
 
+  Commons.Translations {
+    id: strings
+    directory: Qt.resolvedUrl("i18n")
+  }
+
   Ui.KeyboardPanel {
     id: panel
-    anchorItem: root.anchorItem
-    bar: root.bar
-    owner: root.hostWidget || root
+    anchorItem: null
+    bar: null
+    screen: root.settingsScreen
+    owner: root
+    centerOnBar: true
     open: root.opened
     focusTarget: panel.loadedContent
     contentWidth: panel.fittedContentWidth(Commons.Style.space(430))
@@ -101,15 +120,6 @@ Ui.Panel {
       LayoutMirroring.childrenInherit: true
 
       Keys.onEscapePressed: root.close()
-      Keys.onPressed: function(event) {
-        if ((event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)
-            && (event.modifiers & Qt.ControlModifier)) {
-          root.barApi?.switchPanelFrom(root.hostWidget || root,
-                                   event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) ? -1 : 1)
-          event.accepted = true
-        }
-      }
-
       ColumnLayout {
         id: fields
         anchors.fill: parent
@@ -117,7 +127,7 @@ Ui.Panel {
 
         Text {
           Layout.fillWidth: true
-          text: root.strings.t("settings.title")
+          text: strings.t("settings.title")
           textFormat: Text.PlainText
           wrapMode: Text.WordWrap
           color: root.foreground
@@ -129,10 +139,10 @@ Ui.Panel {
         Ui.Dropdown {
           id: chooser
           Layout.fillWidth: true
-          enabled: root.available.length > 0 && !root.saving
+          enabled: root.ready && root.available.length > 0 && !root.saving
           showLabel: false
           value: ""
-          options: [{ value: "", label: root.strings.t(root.available.length ? "settings.openApps" : "settings.noOpenApps") }]
+          options: [{ value: "", label: strings.t(root.available.length ? "settings.openApps" : "settings.noOpenApps") }]
             .concat(root.available)
           onChanged: function(value) {
             chooser.value = ""
@@ -148,10 +158,10 @@ Ui.Panel {
             id: manual
             Layout.fillWidth: true
             foreground: root.foreground
-            enabled: !root.saving
+            enabled: root.ready && !root.saving
             maximumLength: 256
             text: root.pendingClass
-            placeholderText: root.strings.t("settings.classPlaceholder")
+            placeholderText: strings.t("settings.classPlaceholder")
             Accessible.name: placeholderText
             focus: true
             onTextEdited: root.pendingClass = text
@@ -159,7 +169,7 @@ Ui.Panel {
           }
 
           Ui.Button {
-            text: root.strings.t("settings.add")
+            text: strings.t("settings.add")
             foreground: root.foreground
             focusable: true
             bordered: true
@@ -172,7 +182,7 @@ Ui.Panel {
         Text {
           Layout.fillWidth: true
           visible: root.draft.length === 0
-          text: root.strings.t("settings.empty")
+          text: strings.t("settings.empty")
           textFormat: Text.PlainText
           wrapMode: Text.WordWrap
           color: root.foreground
@@ -214,7 +224,7 @@ Ui.Panel {
               hoverColor: Commons.Color.urgent
               focusable: true
               enabled: !root.saving
-              Accessible.name: root.strings.t("settings.remove").arg(entry.modelData)
+              Accessible.name: strings.t("settings.remove").arg(entry.modelData)
               onActiveFocusChanged: if (activeFocus) selected.positionViewAtIndex(root.draft.indexOf(entry.modelData), ListView.Contain)
               onClicked: {
                 if (activeFocus) manual.forceActiveFocus()
@@ -229,16 +239,16 @@ Ui.Panel {
           Layout.fillWidth: true
           visible: text !== ""
           text: {
-            if (root.saving) return root.strings.t("settings.saving")
-            if (root.changedElsewhere || root.saveStatus === "conflict") return root.strings.t("settings.conflict")
-            if (root.service?.configIssue) return root.strings.t("config." + root.service.configIssue)
-            if (root.saveStatus && root.saveStatus !== "saved") return root.strings.t("settings." + root.saveStatus)
-            if (root.service?.stateError) return root.strings.t("state.error")
+            if (root.saving) return strings.t("settings.saving")
+            if (root.changedElsewhere || root.saveStatus === "conflict") return strings.t("settings.conflict")
+            if (root.service?.configIssue) return strings.t("config." + root.service.configIssue)
+            if (root.saveStatus && root.saveStatus !== "saved") return strings.t("settings." + root.saveStatus)
+            if (root.service?.stateError) return strings.t("state.error")
             const status = root.service?.backendStatus ?? "unavailable"
             const detail = status === "on"
-              ? root.strings.tn("status.on", root.service.classes.length).arg(Commons.I18n.formatNumber(root.service.classes.length))
-              : root.strings.t("status." + status)
-            return root.saveStatus === "saved" ? root.strings.t("settings.saved") + "\n" + detail : detail
+              ? strings.tn("status.on", root.service.classes.length).arg(Commons.I18n.formatNumber(root.service.classes.length))
+              : strings.t("status." + status)
+            return root.saveStatus === "saved" ? strings.t("settings.saved") + "\n" + detail : detail
           }
           textFormat: Text.PlainText
           wrapMode: Text.WordWrap
@@ -253,19 +263,19 @@ Ui.Panel {
           Ui.Button {
             visible: root.changedElsewhere || root.saveStatus === "conflict"
             enabled: !root.saving
-            text: root.strings.t("settings.reload")
+            text: strings.t("settings.reload")
             foreground: root.foreground
             focusable: true
             onClicked: root.reloadDraft()
           }
           Ui.Button {
-            text: root.strings.t(root.dirty || root.pendingClass ? "settings.cancel" : "settings.close")
+            text: strings.t(root.dirty || root.pendingClass ? "settings.cancel" : "settings.close")
             foreground: root.foreground
             focusable: true
             onClicked: root.close()
           }
           Ui.Button {
-            text: root.strings.t("settings.save")
+            text: strings.t("settings.save")
             foreground: root.foreground
             bordered: true
             selected: enabled

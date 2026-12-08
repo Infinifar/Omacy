@@ -6,9 +6,10 @@
   "author": "Infinifar",
   "license": "MIT",
   "description": "Hide selected windows until the pointer returns to them.",
-  "kinds": ["bar-widget", "service"],
+  "kinds": ["bar-widget", "panel", "service"],
   "entryPoints": {
     "barWidget": "BarWidget.qml",
+    "panel": "SettingsPanel.qml",
     "service": "Service.qml"
   },
   "barWidget": {
