@@ -1,0 +1,17 @@
+{
+  "name": "Omacy window privacy",
+  "status.off": "Omacy · Protection is off",
+  "status.on": {
+    "one": "Omacy · Protecting windows from %1 app class",
+    "other": "Omacy · Protecting windows from %1 app classes"
+  },
+  "status.empty": "Omacy · No app classes selected",
+  "status.pending": "Omacy · Waiting for the renderer",
+  "status.unavailable": "Omacy · Renderer unavailable",
+  "status.unconfirmed": "Omacy · The renderer could not confirm the change",
+  "config.invalid": "Invalid class list in omacy/config.json. Keeping the last valid list.",
+  "config.unreadable": "Cannot read omacy/config.json. Keeping the last valid list.",
+  "state.error": "Cannot read or save the preference in omacy/state.json.",
+  "action.on": "Click to turn protection on.",
+  "action.off": "Click to turn protection off."
+}

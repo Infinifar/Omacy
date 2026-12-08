@@ -1,0 +1,16 @@
+{
+  "name": "Omacy 窗口隐私保护",
+  "status.off": "Omacy · 保护已关闭",
+  "status.on": {
+    "other": "Omacy · 保护已开启（%1 个应用类名）"
+  },
+  "status.empty": "Omacy · 保护名单为空",
+  "status.pending": "Omacy · 等待渲染后端确认",
+  "status.unavailable": "Omacy · 渲染后端不可用",
+  "status.unconfirmed": "Omacy · 渲染后端未能确认本次更改",
+  "config.invalid": "omacy/config.json 中的名单无效，继续使用上一份有效名单。",
+  "config.unreadable": "无法读取 omacy/config.json，继续使用上一份有效名单。",
+  "state.error": "无法读取或保存 omacy/state.json 中的开关设置。",
+  "action.on": "点击开启保护。",
+  "action.off": "点击关闭保护。"
+}
