@@ -255,9 +255,11 @@ Item {
   Process {
     id: reader
     stdout: StdioCollector { id: output; waitForEnd: true }
-    onExited: function(code, status) { root.finishRead(status === 0 ? code : 5, output.text) }
+    onExited: function(code, status) {
+      if (root && !root.stopping) root.finishRead(status === 0 ? code : 5, output.text)
+    }
     // FailedToStart emits runningChanged without an exit signal in Quickshell.
-    onRunningChanged: if (!reader.running && root.readingKind) root.finishRead(5, "")
+    onRunningChanged: if (root && !root.stopping && !reader.running && root.readingKind) root.finishRead(5, "")
   }
   Timer {
     id: readTimeout

@@ -106,7 +106,6 @@ Ui.Panel {
     bar: null
     screen: root.settingsScreen
     owner: root
-    centerOnBar: true
     open: root.opened
     focusTarget: panel.loadedContent
     contentWidth: panel.fittedContentWidth(Commons.Style.space(430))

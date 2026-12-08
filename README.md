@@ -88,7 +88,7 @@ A visible click-through overlay can omit both its input and opaque regions. Omac
 
 ## Update and remove · 更新与回退
 
-If you already use the 0.1.0 renderer, the 0.2.0 settings panel works with that module. Run `omarchy plugin update io.github.infinifar.omacy` to update the shell plugin.
+If you already use the 0.1.0 renderer, the 0.2.0 settings panel works with that module. Run `omarchy plugin update io.github.infinifar.omacy` to update the shell plugin. If Omarchy 4.6 still has the previous plugin files cached, run `omarchy restart shell` once so it can load the new panel entry.
 
 For updates that change the native module, switch protection off and unload the old module before replacing it. Then update the shell plugin and repeat the build, install and load commands above. A different Hyprland release needs a compatible Omacy revision. An ABI error means that the installed module cannot protect windows in the current session.
 
@@ -116,7 +116,7 @@ Run the manifest validator before linting the QML files. Quickshell supplies the
 omarchy plugin validate .
 omacy_imports=$(mktemp -d)
 ln -s "${OMARCHY_PATH:-/usr/share/omarchy}/shell" "$omacy_imports/qs"
-/usr/lib/qt6/bin/qmllint -W 0 -I "$omacy_imports" PrivacyWidget.qml Panel.qml Service.qml Control.js
+/usr/lib/qt6/bin/qmllint -W 0 -I "$omacy_imports" BarWidget.qml Panel.qml Service.qml Control.js
 unlink "$omacy_imports/qs"
 rmdir "$omacy_imports"
 ```

@@ -8,7 +8,7 @@
   "description": "Hide selected windows until the pointer returns to them.",
   "kinds": ["bar-widget", "panel", "service"],
   "entryPoints": {
-    "barWidget": "PrivacyWidget.qml",
+    "barWidget": "BarWidget.qml",
     "panel": "Panel.qml",
     "service": "Service.qml"
   },
