@@ -24,7 +24,7 @@ The renderer uses a temporary `no_follow_mouse` rule when protection is active a
 
 ## Validation
 
-Run the manifest validator before linting the QML files. Quickshell supplies the `qs` import namespace at runtime. For Qt’s standalone linter, map it in a temporary directory outside the checkout. Build the native module as described in the [installation guide](../README.md#install--安装), then run `ctest --test-dir "$omacy_build" --output-on-failure`. [Design notes](superpowers/specs/2026-12-08-omacy-design.md)
+Run the manifest validator before linting the QML files. Quickshell supplies the `qs` import namespace at runtime. For Qt’s standalone linter, map it in a temporary directory outside the checkout. Build the native module as described in the [installation guide](../README.md#install), then run `ctest --test-dir "$omacy_build" --output-on-failure`. [Design notes](superpowers/specs/2026-12-08-omacy-design.md)
 
 ```sh
 omarchy plugin validate .
