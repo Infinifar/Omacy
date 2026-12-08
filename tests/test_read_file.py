@@ -103,6 +103,46 @@ class BoundedFileTest(unittest.TestCase):
             self.assertEqual(reader.save_config(self.path, token, data), (reader.INVALID, b""))
         self.assertEqual(self.path.read_bytes(), original)
 
+    def test_save_ime_preference_with_list_and_preserve_it_for_old_callers(self):
+        code, saved = reader.save_config(self.path, "missing", '["agent"]', "true")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(saved), {"classes": ["agent"], "revealDuringIme": True})
+        revision = hashlib.md5(saved, usedforsecurity=False).hexdigest()
+        self.assertEqual(reader.save_config(self.path, revision, "[]", '"false"'), (reader.INVALID, b""))
+        self.assertEqual(self.path.read_bytes(), saved)
+        code, saved = reader.save_config(self.path, revision, '["other"]')
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(saved), {"classes": ["other"], "revealDuringIme": True})
+        revision = hashlib.md5(saved, usedforsecurity=False).hexdigest()
+        code, saved = reader.save_config(self.path, revision, '["other"]', "false")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(saved), {"classes": ["other"], "revealDuringIme": False})
+
+    def test_save_privacy_effect_with_other_preferences(self):
+        code, saved = reader.save_config(self.path, "missing", '["agent"]', "true", '"frosted"')
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(saved), {"classes": ["agent"], "revealDuringIme": True, "privacyEffect": "frosted"})
+        revision = hashlib.md5(saved, usedforsecurity=False).hexdigest()
+        for invalid in ('null', '"glass"', 'true'):
+            self.assertEqual(reader.save_config(self.path, revision, "[]", "false", invalid), (reader.INVALID, b""))
+        self.assertEqual(self.path.read_bytes(), saved)
+        code, saved = reader.save_config(self.path, revision, '["agent"]', "true", '"window-blur"')
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(saved)["privacyEffect"], "window-blur")
+
+    def test_save_layer_exceptions_and_strength(self):
+        code, saved = reader.save_config(self.path, "missing", '["agent"]', "true", '"window-blur"',
+                                         '{"blurStrength":110,"ignoredLayers":["openlogi","openlogi-action-ring"],"ignoredApps":["Example.App"]}')
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(saved)["blurStrength"], 72)
+        self.assertEqual(json.loads(saved)["ignoredLayers"], ["openlogi-action-ring"])
+        self.assertEqual(json.loads(saved)["ignoredApps"], ["Example.App"])
+        revision = hashlib.md5(saved, usedforsecurity=False).hexdigest()
+        for invalid in ('{"blurStrength":1}', '{"ignoredLayers":["*"]}'):
+            self.assertEqual(reader.save_config(self.path, revision, "[]", "true", '"theme"', invalid),
+                             (reader.INVALID, b""))
+        self.assertEqual(self.path.read_bytes(), saved)
+
 
 if __name__ == "__main__":
     unittest.main()

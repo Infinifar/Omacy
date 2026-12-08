@@ -4,7 +4,7 @@
 
 Omacy replaces a concealed window’s surface draw commands in their original stacking order. Blur samples the backdrop where Hyprland supports it. The replacement discards the client’s original draw, so its text is absent from the resulting frame. The shell uses a local Unix socket to send exact class names, the switch state and the theme tint. It does not poll the compositor or read window titles or contents.
 
-The renderer currently targets Hyprland 0.57.2. [`native/privacy.cpp`](../native/privacy.cpp) groups the private members accessed by the module. These cover the render-pass entries, popup fade ownership, drag state and focus-rule bookkeeping. The public window transformer works on the main pass. Popups and closing snapshots go through separate paths. Keep the module’s ABI check when switching to public C++ interfaces. Upstream commit `361cb00` still keeps render-pass entries private and limits the transformer to the main pass. [Render-pass header](https://github.com/hyprwm/Hyprland/blob/361cb009d331c0a17f9138e0c52c0ad2c7c92592/src/render/pass/Pass.hpp) · [Window transformer](https://github.com/hyprwm/Hyprland/blob/361cb009d331c0a17f9138e0c52c0ad2c7c92592/src/render/transformer/Transformer.hpp)
+The renderer currently targets Hyprland 0.57.2. [`native/privacy.cpp`](../native/privacy.cpp) groups the private members accessed by the module. These include render-pass entries, popup fade ownership, drag state, focus-rule bookkeeping and whether Hyprland hid the cursor on a key press. The public window transformer works on the main pass. Popups and closing snapshots go through separate paths. Keep the module’s ABI check when switching to public C++ interfaces. Upstream commit `361cb00` still keeps render-pass entries private and limits the transformer to the main pass. [Render-pass header](https://github.com/hyprwm/Hyprland/blob/361cb009d331c0a17f9138e0c52c0ad2c7c92592/src/render/pass/Pass.hpp) · [Window transformer](https://github.com/hyprwm/Hyprland/blob/361cb009d331c0a17f9138e0c52c0ad2c7c92592/src/render/transformer/Transformer.hpp)
 
 ### Migrate when public interfaces are available
 
@@ -21,6 +21,26 @@ The upstream request should focus on replacing or omitting a window-owned surfac
 The shell reads the `omacy/config.json` rule list from the XDG config directory and the last switch preference from `omacy/state.json` in the XDG state directory. Class names are literal, including case, spaces, and Unicode. The rule file is limited to 256 KiB and 128 classes of up to 256 UTF-8 bytes each. The combined control message is limited to 64 KiB. An invalid edit keeps the last valid list. Deleting the config restores the built-in example rule.
 
 The renderer uses a temporary `no_follow_mouse` rule when protection is active and restores the prior rule evaluation when it is disabled. Explicit higher-priority overrides still apply. A fade already underway when the module loads may have lost its owner. Independent top-level windows use their own classes. A click-through overlay without useful regions can temporarily keep targets on that output concealed.
+
+The optional `revealDuringIme` boolean in `omacy/config.json` defaults to false. The existing config and socket key keep their names so saved settings continue to work. When enabled, a cursor hidden by Hyprland during typing still counts for hover at its last position. The window stays visible while the pointer is inside, including after a character is committed or after a pause. Moving outside restores concealment. The renderer does not inspect keystrokes or input method events to track this preference.
+
+`ignoredLayers` and `ignoredApps` are optional lists of up to 32 exact Wayland layer namespaces and app IDs respectively. Exceptions retain an existing hover reveal while the pointer still reaches the same protected window underneath. An app on the protection list still receives protection if it also appears in the exception list. For compatibility, `openlogi-action-ring` and its old shorthand `openlogi` also match `openlogi-omarchy-actions-ring`. The panel lists layers seen through `openlayer` events during the current shell session. [OpenLogi Actions Ring](https://openlogi.org/docs/features/actions-ring)
+
+### Input methods
+
+`revealDuringComposition` defaults to false and works independently of the typing preference. A non-empty preedit from Hyprland’s accepted `input-method-v2` client allows the hidden pointer to count for hover only on the focused composition window. Commit, cancel, disabling or resetting the text input and losing focus end the exception. Omacy retains the window identity and never copies or logs the text.
+
+- Fcitx 5 package `fcitx5` covers engines including `fcitx5-chinese-addons`, `fcitx5-rime`, `fcitx5-mozc` and `fcitx5-hangul` when using the native Wayland frontend. [Fcitx 5 Wayland setup](https://fcitx-im.org/wiki/Using_Fcitx_5_on_Wayland)
+- IBus package `ibus` covers engines such as `ibus-libpinyin`, `ibus-rime`, `ibus-mozc` and `ibus-hangul` when the Wayland panel attaches through `input-method-v2`. [IBus Hyprland setup](https://github.com/ibus/ibus/wiki/WaylandDesktop#hyprland-desktop-environment)
+- Kime package `kime` uses its Wayland frontend. GTK, Qt or XIM connections that handle preedit entirely inside the application are outside this protocol path. [Kime package and frontend documentation](https://github.com/Riey/kime)
+
+### Privacy effect design
+
+The settings panel offers **Theme background** as the default, **Frosted glass**, and **Window blur**. The effect is saved and applied with the app list. `privacyEffect` accepts `theme`, `frosted`, or `window-blur`. Existing configurations without the field retain the theme background. A new shell with an older native module requests the theme background until the renderer confirms it supports window blur.
+
+The theme background uses Hyprland's backdrop blur where available. Frosted glass interpolates coarse color averages over the theme background. Window blur uses a 24×18 grid with nominal Gaussian sampling footprints of 34, 62, and 72 logical pixels. The Light preset still uses the saved `blurStrength` value 52. The default is 72, and saved 90 or 110 values are normalized to 72. Both modes respect the source rectangle selected by the Wayland client, including Chromium's cropped main buffers. The replacement pass uses the theme background for unsupported buffers, failures, popups, child surfaces, animated snapshots and captures.
+
+Validate the frosted effect with fixed synthetic content and a controlled backdrop. A broad change to the client's colors must alter the frosted output. High-contrast text must lose its glyph edges. Switching effects must repaint an idle protected window, and moving the pointer over it must restore the original window. Unsupported surfaces must still pass the existing concealment tests.
 
 ## Validation
 
@@ -47,6 +67,8 @@ The display suite starts a private labwc headless compositor and launches Hyprla
 | --- | --- |
 | Two selected windows and an editor, including a real dwindle tiled pair | Two different target texts produce identical concealed pixels. Hover restores the same pixels as disabling Omacy. The editor retains its contents. |
 | Pointer and keyboard focus | With `follow_mouse = 1`, hovering reveals the Agent and the editor still receives a keyboard event. Click and scroll reach the application and disabling protection restores stock focus behavior. |
+| Cursor hidden during typing | With Omarchy’s `hide_on_key_press`, the first key press covers the hovered window with the setting off. With the setting on, the window stays visible until the pointer leaves, and further typing with the pointer outside does not reveal it. |
+| Privacy effects | Switching effects repaints an idle target. Window blur and frosted glass produce different output from the same source. Broad source colors survive and sharp glyph edges disappear. Hover restores the original pixels. |
 | Floating occlusion, XDG menus and Wayland child surfaces | A translucent foreground window keeps its place. A menu’s transparent, noninteractive edge does not reveal its parent. Changing the backdrop affects the glass tint, while changing the concealed text has no effect. |
 | Notification layers | The idle notification strip does not interfere with hover. An active notification covers the target even when the pointer is stationary. A click-through OSD still passes clicks. |
 | Wayland drag previews | A drag image from a concealed target disappears when it leaves that target. Drag images from ordinary windows retain their original pixels. |

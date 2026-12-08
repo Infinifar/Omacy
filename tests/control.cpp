@@ -15,9 +15,15 @@
 namespace {
 std::vector<std::string> applied;
 uint32_t tint;
-void apply(const std::vector<std::string>& classes, uint32_t color) {
+bool appliedIme;
+omacy::PrivacyEffect appliedEffect;
+omacy::RenderOptions appliedOptions;
+void apply(const std::vector<std::string>& classes, uint32_t color, const omacy::RenderOptions& options) {
     applied = classes;
     tint = color;
+    appliedOptions = options;
+    appliedIme = options.keepVisibleWhileTyping;
+    appliedEffect = options.effect;
 }
 void check(bool condition, const char* label) {
     if (!condition)
@@ -76,8 +82,12 @@ int main() {
         f.write(R"({"v":1,"seq":1,"enabled":true,)");
         check(applied.empty(), "a partial request has no effect");
         f.write("\"classes\":[\"org.omarchy.agent\",\"org.omarchy.agent\"],\"tint\":\"#abcDeF\"}\n");
-        check(f.reply() == "{\"seq\":1,\"ok\":true,\"enabled\":true,\"count\":1}\n" &&
-                  applied == std::vector<std::string>{"org.omarchy.agent"} && tint == 0xabcdef, "apply exact classes and tint");
+        check(f.reply() == "{\"seq\":1,\"ok\":true,\"enabled\":true,\"count\":1,\"imeSupported\":true,"
+                           "\"privacyEffectsSupported\":true,\"windowBlurSupported\":true,\"typingHoverSupported\":true,"
+                           "\"overlayOptionsSupported\":true,\"compositionHoverSupported\":true,\"extendedOverlayOptionsSupported\":true}\n" &&
+                  applied == std::vector<std::string>{"org.omarchy.agent"} && tint == 0xabcdef && !appliedIme &&
+                  appliedEffect == omacy::PrivacyEffect::Theme,
+              "apply exact classes and tint, defaulting to pointer-only reveal");
 
         const int second = f.connectClient();
         char unused;
@@ -97,11 +107,34 @@ int main() {
         f.write("{\"v\":1,\"seq\":4,\"enabled\":true,\"classes\":[]}\n");
         check(f.reply().contains("\"enabled\":true,\"count\":0") && applied.empty(), "a deliberately empty list is valid");
         f.write("{\"v\":1,\"seq\":5,\"enabled\":true,\"classes\":[\"agent\"]}\n");
-        check(f.reply().contains("\"count\":1") && applied.size() == 1, "reenable");
+        check(f.reply().contains("\"count\":1") && applied.size() == 1 && !appliedIme, "reenable");
+        f.write("{\"v\":1,\"seq\":6,\"enabled\":true,\"classes\":[\"agent\"],\"revealDuringIme\":true}\n");
+        check(f.reply().contains("\"ok\":true") && appliedIme, "opt in to keeping the hovered window visible while typing");
+        f.write("{\"v\":1,\"seq\":7,\"enabled\":false,\"classes\":[],\"revealDuringIme\":1}\n");
+        check(f.reply().contains("\"ok\":false") && appliedIme && applied.size() == 1,
+              "reject a non-boolean preference without changing protection");
+        f.write("{\"v\":1,\"seq\":8,\"enabled\":true,\"classes\":[\"agent\"],\"privacyEffect\":\"frosted\"}\n");
+        check(f.reply().contains("\"ok\":true") && appliedEffect == omacy::PrivacyEffect::Frosted, "select frosted glass");
+        f.write("{\"v\":1,\"seq\":9,\"enabled\":false,\"classes\":[],\"privacyEffect\":\"frosted\\u0000\"}\n");
+        check(f.reply().contains("\"ok\":false") && appliedEffect == omacy::PrivacyEffect::Frosted && applied.size() == 1,
+              "reject an unknown effect without changing protection");
+        f.write("{\"v\":1,\"seq\":10,\"enabled\":true,\"classes\":[\"agent\"],\"privacyEffect\":\"window-blur\"}\n");
+        check(f.reply().contains("\"ok\":true") && appliedEffect == omacy::PrivacyEffect::WindowBlur, "select window blur");
+        f.write("{\"v\":1,\"seq\":11,\"enabled\":true,\"classes\":[\"agent\"],\"blurStrength\":72,\"ignoredLayers\":[\"openlogi\",\"openlogi-action-ring\",\"sample.layer\"]}\n");
+        check(f.reply().contains("\"ok\":true") && appliedOptions.blurStrength == 72 &&
+                  appliedOptions.ignoredLayers == std::vector<std::string>{"openlogi-action-ring", "sample.layer"}, "apply strength and configured layers");
+        f.write("{\"v\":1,\"seq\":12,\"enabled\":false,\"classes\":[],\"blurStrength\":15}\n");
+        check(f.reply().contains("\"ok\":false") && applied.size() == 1, "reject unsafe blur strength without changing protection");
+        f.write("{\"v\":1,\"seq\":13,\"enabled\":true,\"classes\":[\"agent\"],\"revealDuringComposition\":true}\n");
+        check(f.reply().contains("\"ok\":true") && appliedOptions.revealDuringComposition && !appliedIme,
+              "composition and ordinary typing remain independently configurable");
+        f.write("{\"v\":1,\"seq\":14,\"enabled\":true,\"classes\":[\"agent\"],\"blurStrength\":110,\"ignoredApps\":[\"overlay\"]}\n");
+        check(f.reply().contains("\"ok\":true") && appliedOptions.blurStrength == 72 &&
+                  appliedOptions.ignoredApps == std::vector<std::string>{"overlay"}, "clamp the legacy strength and accept app exceptions");
         close(f.client);
         f.client = -1;
         f.dispatch();
-        check(applied.empty(), "owner disconnect clears the renderer");
+        check(applied.empty() && !appliedIme, "owner disconnect clears the renderer");
         f.client = f.connectClient();
         f.write("{\"v\":1,\"seq\":1,\"enabled\":true,\"classes\":[\"restored\"]}\n");
         check(f.reply().contains("\"ok\":true") && applied.size() == 1, "service can reconnect");

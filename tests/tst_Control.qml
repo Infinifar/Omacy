@@ -7,8 +7,8 @@ TestCase {
   function test_exactMatching() {
     const list = ["example.App", "example.app", " spaced ", "__proto__", "example.App", "窗口😀"]
     compare(Control.readConfig(JSON.stringify({ classes: list })),
-            ["example.App", "example.app", " spaced ", "__proto__", "窗口😀"])
-    compare(Control.readConfig('{"classes":[]}'), [])
+            { classes: ["example.App", "example.app", " spaced ", "__proto__", "窗口😀"], revealDuringIme: false, privacyEffect: "theme", options: Control.readOptions() })
+    compare(Control.readConfig('{"classes":[]}'), { classes: [], revealDuringIme: false, privacyEffect: "theme", options: Control.readOptions() })
     compare(Control.readConfig('{"class":[]}'), null)
     compare(Control.readConfig(""), null)
     compare(Control.readConfig("false"), null)
@@ -74,13 +74,13 @@ TestCase {
     function reply(seq, ok, enabled, count) {
       return JSON.stringify({ seq: seq, ok: ok, enabled: enabled, count: count })
     }
-    compare(Control.acknowledgement(reply(1, true, true, 1), 2, false, 1), "stale")
-    compare(Control.acknowledgement(reply(2, true, false, 0), 2, false, 1), "off")
-    compare(Control.acknowledgement(reply(2, true, true, 0), 2, true, 0), "empty")
-    compare(Control.acknowledgement(reply(2, true, true, 3), 2, true, 3), "on")
+    compare(Control.acknowledgement(reply(1, true, true, 1), 2, false, 1).status, "stale")
+    compare(Control.acknowledgement(reply(2, true, false, 0), 2, false, 1).status, "off")
+    compare(Control.acknowledgement(reply(2, true, true, 0), 2, true, 0).status, "empty")
+    compare(Control.acknowledgement(reply(2, true, true, 3), 2, true, 3).status, "on")
     for (const line of ["bad JSON", "[]", reply(0, true, true, 3), reply(2, false, true, 3),
                         reply(2, true, false, 0), reply(2, true, true, "3"), reply(2, true, true, 2)])
-      compare(Control.acknowledgement(line, 2, true, 3), "unconfirmed")
+      compare(Control.acknowledgement(line, 2, true, 3).status, "unconfirmed")
   }
 
   function test_sharedTooltip() {
@@ -88,5 +88,54 @@ TestCase {
     compare(Control.readClasses([tag]), [tag])
     compare(Control.tooltip(["Window privacy", "", tag]),
             'Window privacy\n‹img src="https://example.invalid/tracker"›')
+  }
+
+  function test_imePreference() {
+    compare(Control.readConfig('{"classes":["agent"]}'), { classes: ["agent"], revealDuringIme: false, privacyEffect: "theme", options: Control.readOptions() })
+    compare(Control.readConfig('{"classes":["agent"],"revealDuringIme":true}'),
+            { classes: ["agent"], revealDuringIme: true, privacyEffect: "theme", options: Control.readOptions() })
+    compare(Control.readConfig('{"classes":["agent"],"revealDuringIme":"true"}'), null)
+    compare(JSON.parse(Control.request(1, true, ["agent"], "#223344", true)).revealDuringIme, true)
+    verify(!("revealDuringIme" in JSON.parse(Control.request(1, true, ["agent"], "#223344"))))
+    compare(Control.acknowledgement('{"seq":1,"ok":true,"enabled":true,"count":1,"imeSupported":true}', 1, true, 1),
+            { status: "on", imeSupported: true, privacyEffectsSupported: false, windowBlurSupported: false, typingHoverSupported: false, overlayOptionsSupported: false, compositionHoverSupported: false, extendedOverlayOptionsSupported: false })
+    compare(Control.acknowledgement('{"seq":1,"ok":true,"enabled":true,"count":1}', 1, true, 1),
+            { status: "on", imeSupported: false, privacyEffectsSupported: false, windowBlurSupported: false, typingHoverSupported: false, overlayOptionsSupported: false, compositionHoverSupported: false, extendedOverlayOptionsSupported: false })
+    verify(Control.acknowledgement('{"seq":1,"ok":true,"enabled":true,"count":1,"typingHoverSupported":true}', 1, true, 1).typingHoverSupported)
+  }
+
+  function test_privacyEffect() {
+    compare(Control.readConfig('{"classes":["agent"],"privacyEffect":"frosted"}'),
+            { classes: ["agent"], revealDuringIme: false, privacyEffect: "frosted", options: Control.readOptions() })
+    compare(Control.readConfig('{"classes":["agent"],"privacyEffect":null}'), null)
+    compare(Control.readConfig('{"classes":["agent"],"privacyEffect":"glass"}'), null)
+    compare(JSON.parse(Control.request(1, true, ["agent"], "#223344", true, "frosted")).privacyEffect, "frosted")
+    verify(!("privacyEffect" in JSON.parse(Control.request(1, true, ["agent"], "#223344"))))
+    verify(Control.acknowledgement('{"seq":1,"ok":true,"enabled":true,"count":1,"privacyEffectsSupported":true}',
+                                   1, true, 1).privacyEffectsSupported)
+    compare(Control.readConfig('{"classes":["agent"],"privacyEffect":"window-blur"}').privacyEffect, "window-blur")
+    compare(Control.rendererEffect("window-blur", false), "theme")
+    compare(Control.rendererEffect("window-blur", true), "window-blur")
+    verify(Control.acknowledgement('{"seq":1,"ok":true,"enabled":true,"count":1,"windowBlurSupported":true}',
+                                   1, true, 1).windowBlurSupported)
+  }
+
+  function test_blurStrengthAndLayerExceptions() {
+    compare(Control.exceptionEntry("layer:openlogi"), { kind: "layer", name: "openlogi-action-ring" })
+    compare(Control.exceptionEntry("layer:*"), null)
+    compare(Control.exceptionEntry("Example.App"), { kind: "app", name: "Example.App" })
+    compare(Control.readOptions({ ignoredLayers: ["openlogi\n"] }), null)
+    compare(Control.readConfig('{"classes":[],"blurStrength":10}'), null)
+    const options = Control.readConfig('{"classes":[],"blurStrength":52,"ignoredLayers":["openlogi"],"ignoredApps":["Example.App"]}').options
+    const frame = JSON.parse(Control.request(1, true, [], "#223344", false, "window-blur", options))
+    compare(frame.blurStrength, 52)
+    compare(frame.ignoredLayers, ["openlogi-action-ring"])
+    compare(frame.ignoredApps, ["Example.App"])
+    compare(Control.readOptions({ blurStrength: 110 }).blurStrength, 72)
+    compare(Control.rendererOptions(options, false).blurStrength, 72)
+    compare(Control.rendererOptions(options, false).ignoredApps, undefined)
+    const composing = Control.readConfig('{"classes":[],"revealDuringComposition":true}')
+    verify(composing.options.revealDuringComposition && !composing.revealDuringIme)
+    compare(Control.readConfig('{"classes":[],"revealDuringComposition":"true"}'), null)
   }
 }

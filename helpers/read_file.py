@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -49,7 +50,7 @@ def read_file(kind, path):
         os.close(fd)
 
 
-def save_config(path, expected, classes_input):
+def save_config(path, expected, classes_input, ime_input=None, effect_input=None, options_input=None):
     # An intentional symlink to a dotfiles checkout stays intact.
     path = os.path.realpath(path)
     status, current = read_file("config", path)
@@ -70,6 +71,40 @@ def save_config(path, expected, classes_input):
         if not isinstance(document, dict):
             return INVALID, b""
         document["classes"] = list(dict.fromkeys(classes))
+        if ime_input is not None:
+            reveal_during_ime = json.loads(ime_input)
+            if not isinstance(reveal_during_ime, bool):
+                return INVALID, b""
+            document["revealDuringIme"] = reveal_during_ime
+        if effect_input is not None:
+            effect = json.loads(effect_input)
+            if effect not in ("theme", "frosted", "window-blur"):
+                return INVALID, b""
+            document["privacyEffect"] = effect
+        if options_input is not None:
+            options = json.loads(options_input)
+            if not isinstance(options, dict):
+                return INVALID, b""
+            strength = options.get("blurStrength", 72)
+            layers = options.get("ignoredLayers", [])
+            apps = options.get("ignoredApps", [])
+            composition = options.get("revealDuringComposition", False)
+            if type(strength) is not int or strength not in (52, 62, 72, 90, 110) or not isinstance(layers, list) or len(layers) > 32:
+                return INVALID, b""
+            if any(not isinstance(layer, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", layer) for layer in layers):
+                return INVALID, b""
+            if not isinstance(composition, bool):
+                return INVALID, b""
+            if not isinstance(apps, list) or len(apps) > 32 or any(
+                not isinstance(app, str) or not 1 <= len(app.encode()) <= 256
+                or any(ord(c) < 32 or 127 <= ord(c) <= 159 or c in "\u2028\u2029" for c in app)
+                for app in apps
+            ):
+                return INVALID, b""
+            document["blurStrength"] = min(strength, 72)
+            document["ignoredLayers"] = sorted({"openlogi-action-ring" if layer == "openlogi" else layer for layer in layers})
+            document["ignoredApps"] = sorted(set(apps))
+            document["revealDuringComposition"] = composition
         result = (json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
         if len(result) > LIMITS["config"]:
             return INVALID, b""
@@ -106,8 +141,8 @@ def save_config(path, expected, classes_input):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 5 and sys.argv[1] == "save-config":
-        status, content = save_config(sys.argv[2], sys.argv[3], sys.argv[4])
+    if len(sys.argv) in (5, 6, 7, 8) and sys.argv[1] == "save-config":
+        status, content = save_config(*sys.argv[2:])
     elif len(sys.argv) == 3 and sys.argv[1] in LIMITS:
         status, content = read_file(sys.argv[1], sys.argv[2])
     else:

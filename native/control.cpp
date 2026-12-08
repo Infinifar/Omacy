@@ -27,6 +27,7 @@ constexpr uint32_t defaultTint = 0x465364;
 struct Request {
     int seq = 0;
     bool enabled = false;
+    RenderOptions options;
     uint32_t tint = defaultTint;
     std::vector<std::string> classes;
 };
@@ -45,6 +46,22 @@ bool validClass(std::string_view id) {
             return false;
         if (c == 0xc2 && i + 1 < id.size() && static_cast<unsigned char>(id[i + 1]) <= 0x9f)
             return false; // U+0080..U+009F in validated UTF-8
+    }
+    return true;
+}
+
+bool readClasses(json_object* array, std::size_t limit, std::vector<std::string>& classes) {
+    if (!json_object_is_type(array, json_type_array) || json_object_array_length(array) > limit)
+        return false;
+    for (std::size_t i = 0; i < json_object_array_length(array); ++i) {
+        auto* entry = json_object_array_get_idx(array, i);
+        if (!json_object_is_type(entry, json_type_string))
+            return false;
+        const std::string_view id(json_object_get_string(entry), json_object_get_string_len(entry));
+        if (!validClass(id))
+            return false;
+        if (std::ranges::find(classes, id) == classes.end())
+            classes.emplace_back(id);
     }
     return true;
 }
@@ -69,6 +86,62 @@ bool parse(std::string_view line, Request& req) {
     if (!version || json_object_get_int64(version) != 1 || !enabled || !classes || json_object_array_length(classes) > 128)
         return false;
     req.enabled = json_object_get_boolean(enabled);
+    json_object* ime = nullptr;
+    if (json_object_object_get_ex(object.get(), "revealDuringIme", &ime)) {
+        if (!json_object_is_type(ime, json_type_boolean))
+            return false;
+        req.options.keepVisibleWhileTyping = json_object_get_boolean(ime);
+    }
+    json_object* composition = nullptr;
+    if (json_object_object_get_ex(object.get(), "revealDuringComposition", &composition)) {
+        if (!json_object_is_type(composition, json_type_boolean))
+            return false;
+        req.options.revealDuringComposition = json_object_get_boolean(composition);
+    }
+    json_object* effect = nullptr;
+    if (json_object_object_get_ex(object.get(), "privacyEffect", &effect)) {
+        if (!json_object_is_type(effect, json_type_string))
+            return false;
+        const std::string_view name(json_object_get_string(effect), json_object_get_string_len(effect));
+        if (name == "frosted")
+            req.options.effect = PrivacyEffect::Frosted;
+        else if (name == "window-blur")
+            req.options.effect = PrivacyEffect::WindowBlur;
+        else if (name != "theme")
+            return false;
+    }
+    json_object* strength = nullptr;
+    if (json_object_object_get_ex(object.get(), "blurStrength", &strength)) {
+        if (!json_object_is_type(strength, json_type_int))
+            return false;
+        const auto value = json_object_get_int64(strength);
+        if (value != 52 && value != 62 && value != 72 && value != 90 && value != 110)
+            return false;
+        req.options.blurStrength = static_cast<int>(std::min<std::int64_t>(72, value));
+    }
+    json_object* apps = nullptr;
+    if (json_object_object_get_ex(object.get(), "ignoredApps", &apps)) {
+        if (!readClasses(apps, 32, req.options.ignoredApps))
+            return false;
+        std::ranges::sort(req.options.ignoredApps);
+    }
+    json_object* layers = nullptr;
+    if (json_object_object_get_ex(object.get(), "ignoredLayers", &layers)) {
+        if (!json_object_is_type(layers, json_type_array) || json_object_array_length(layers) > 32)
+            return false;
+        for (std::size_t i = 0; i < json_object_array_length(layers); ++i) {
+            auto* item = json_object_array_get_idx(layers, i);
+            if (!json_object_is_type(item, json_type_string))
+                return false;
+            const std::string_view name(json_object_get_string(item), json_object_get_string_len(item));
+            if (name.empty() || name.size() > 128 || name.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._-") != name.npos)
+                return false;
+            req.options.ignoredLayers.emplace_back(name == "openlogi" ? "openlogi-action-ring" : name);
+        }
+        std::ranges::sort(req.options.ignoredLayers);
+        const auto duplicates = std::ranges::unique(req.options.ignoredLayers);
+        req.options.ignoredLayers.erase(duplicates.begin(), duplicates.end());
+    }
     json_object* tint = nullptr;
     if (json_object_object_get_ex(object.get(), "tint", &tint)) {
         if (!json_object_is_type(tint, json_type_string) || json_object_get_string_len(tint) != 7)
@@ -78,17 +151,7 @@ bool parse(std::string_view line, Request& req) {
         if (*rgb != '#' || result.ec != std::errc{} || result.ptr != rgb + 7)
             return false;
     }
-    for (std::size_t i = 0; i < json_object_array_length(classes); ++i) {
-        auto* entry = json_object_array_get_idx(classes, i);
-        if (!json_object_is_type(entry, json_type_string))
-            return false;
-        std::string_view id(json_object_get_string(entry), json_object_get_string_len(entry));
-        if (!validClass(id))
-            return false;
-        if (std::ranges::find(req.classes, id) == req.classes.end())
-            req.classes.emplace_back(id);
-    }
-    return true;
+    return readClasses(classes, 128, req.classes);
 }
 
 void checkSystem(int result, const char* operation) {
@@ -199,13 +262,18 @@ void ControlServer::handleLine(std::string_view line) {
     Request req;
     bool ok = parse(line, req);
     if (ok) {
-        if (!req.enabled)
+        if (!req.enabled) {
             req.classes.clear();
-        apply_(req.classes, req.tint);
+            req.options = {};
+        }
+        apply_(req.classes, req.tint, req.options);
         enabled_ = req.enabled;
         ruleCount_ = req.classes.size();
     }
-    output_ += std::format("{{\"seq\":{},\"ok\":{},\"enabled\":{},\"count\":{}}}\n", req.seq, ok, enabled_, ruleCount_);
+    output_ += std::format("{{\"seq\":{},\"ok\":{},\"enabled\":{},\"count\":{},\"imeSupported\":true,"
+                           "\"privacyEffectsSupported\":true,\"windowBlurSupported\":true,\"typingHoverSupported\":true,"
+                           "\"overlayOptionsSupported\":true,\"compositionHoverSupported\":true,\"extendedOverlayOptionsSupported\":true}}\n",
+                           req.seq, ok, enabled_, ruleCount_);
 }
 
 void ControlServer::flush() {
@@ -225,7 +293,7 @@ void ControlServer::disconnect() {
     if (client_ >= 0)
         close(std::exchange(client_, -1));
     if (enabled_)
-        apply_({}, defaultTint);
+        apply_({}, defaultTint, {});
     enabled_ = false;
     ruleCount_ = 0;
     input_.clear();

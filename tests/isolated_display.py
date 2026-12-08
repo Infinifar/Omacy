@@ -197,9 +197,14 @@ class Desktop:
         sock.connect(str(path))
         return self.stack.enter_context(sock.makefile("rwb", buffering=0)), sock
 
-    def rules(self, enabled=True, classes=(TARGET,)):
+    def rules(self, enabled=True, classes=(TARGET,), effect=None, keep_visible=False, **settings):
         self.seq += 1
         data = dict(v=1, seq=self.seq, enabled=enabled, classes=classes, tint=TINT)
+        if effect is not None:
+            data["privacyEffect"] = effect
+        if keep_visible:
+            data["revealDuringIme"] = True
+        data.update(settings)
         self.stream.write(json.dumps(data).encode() + b"\n")
         ack = json.loads(self.stream.readline())
         check(ack.get("seq") == self.seq and ack.get("ok") is True and
@@ -357,6 +362,88 @@ def follow_mouse(d, pointer, agent, agent_id, editor, editor_id, region, raw):
     print("PASS  follow_mouse=1 real motion, target-only focus suppression, normal click and stock behavior after disable", flush=True)
 
 
+def keyboard_hidden_cursor(d, pointer, agent, agent_id, region, raw):
+    d.action(f"focus({{window='address:{agent_id}'}})")
+    hidden = d.frame().region(region)
+    check(hidden != raw, "Keyboard focus alone revealed the target")
+    check(d.ctl("eval", "hl.config({cursor={hide_on_key_press=true}})") == "ok",
+          "Could not enable Omarchy's hide-on-key-press setting")
+    d.cursor(160, 130)
+    check(d.frame().region(region) == raw, "A stationary cursor did not stay revealed before typing")
+    position = d.json("cursorpos")
+    run(["wtype", "-k", "F24"], d.env)
+    fixture_event(agent, "key")
+    check(d.json("cursorpos") == position, "Typing unexpectedly moved the pointer")
+    check(d.frame().region(region) == hidden, "Hyprland hid the cursor on a key press, but the window stayed revealed")
+    fixture_command(agent, "B")
+    check(d.frame().region(region) == hidden, "Redrawing during typing exposed the window")
+    fixture_command(agent, "A")
+    d.rules(keep_visible=True)
+    check(d.json("cursorpos") == position and d.frame().region(region) == raw,
+          "Enabling the setting did not reveal the window under the hidden pointer")
+    run(["wtype", "-k", "F24"], d.env)
+    fixture_event(agent, "key")
+    check(d.frame().region(region) == raw, "Typing with the setting enabled concealed the window")
+    d.cursor(100, 470)
+    run(["wtype", "-k", "F24"], d.env)
+    fixture_event(agent, "key")
+    check(d.frame().region(region) == hidden, "Typing while pointed outside revealed the window")
+    d.rules()
+    monitor = d.json("monitors")[0]
+    fixture_command(pointer, f"move 180 150 {monitor['width']} {monitor['height']}")
+    check(d.frame().region(region) == raw, "Real mouse motion did not reveal the target again")
+
+    check(d.ctl("eval", "hl.config({cursor={hide_on_key_press=false}})") == "ok",
+          "Could not restore hide-on-key-press setting")
+    run(["wtype", "-k", "F24"], d.env)
+    fixture_event(agent, "key")
+    check(d.frame().region(region) == raw, "Typing concealed the window while the cursor stayed visible")
+    d.cursor(100, 470)
+    print("PASS  cursor hidden by typing, stationary visible hover, redrawing and pointer motion", flush=True)
+
+
+def privacy_effects(d, agent, region, raw_a, raw_b):
+    theme = d.frame().region(region)
+    d.rules(effect="frosted")
+    frosted = d.frame().region(region)
+    check(changed(theme, frosted) > 10000, "Changing the effect did not repaint the idle window")
+    fixture_command(agent, "B")
+    frosted_b = d.frame().region(region)
+    check(changed(frosted, frosted_b) > 10000, "Frosted mode ignored the large change in window colors")
+    for original, concealed in ((raw_a, frosted), (raw_b, frosted_b)):
+        edges = [i for i in range(3, len(original), 3) if (i // 3) % region[2]
+                 and abs(original[i] - original[i-3]) > 80]
+        check(len(edges) > 100 and max(abs(concealed[i] - concealed[i-3]) for i in edges) <= 4,
+              "Frosted output retained sharp glyph edges")
+    d.cursor(160, 130)
+    check(d.frame().region(region) == raw_b, "Hover did not restore the original frosted target")
+    d.cursor(100, 470)
+    check(d.frame().region(region) == frosted_b, "Moving away did not restore the frosted effect")
+    d.rules(effect="window-blur")
+    window_blur = d.frame().region(region)
+    check(changed(window_blur, frosted_b) > 10000, "Window blur looks identical to frosted glass")
+    d.rules(effect="window-blur", blurStrength=62)
+    medium_blur = d.frame().region(region)
+    d.rules(effect="window-blur", blurStrength=52)
+    light_blur = d.frame().region(region)
+    check(changed(light_blur, medium_blur) > 1000 and changed(medium_blur, window_blur) > 1000,
+          "The three window blur strengths did not produce distinct output")
+    edges = [i for i in range(3, len(raw_b), 3) if (i // 3) % region[2]
+             and abs(raw_b[i] - raw_b[i-3]) > 80]
+    for blurred in (window_blur, medium_blur, light_blur):
+        check(max(abs(blurred[i] - blurred[i-3]) for i in edges) <= 4, "Window blur retained sharp glyph edges")
+    d.rules(effect="window-blur")
+    fixture_command(agent, "A")
+    check(changed(d.frame().region(region), window_blur) > 10000, "Window blur ignored changes to source colors")
+    d.cursor(160, 130)
+    check(d.frame().region(region) == raw_a, "Hover did not restore the source after window blur")
+    d.cursor(100, 470)
+    d.rules(effect="theme")
+    check(d.frame().region(region) == theme, "Switching to the theme background retained the source image")
+    fixture_command(agent, "A")
+    print("PASS  idle effect changes, distinct frosted and window blur, glyph edges and exact hover restoration", flush=True)
+
+
 def popup_margin(d, agent, editor_id):
     d.move(editor_id, 35, 304)
     d.action(f"window.alter_zorder({{window='address:{editor_id}',mode='bottom'}})")
@@ -447,12 +534,21 @@ def test_display(d, fixture_only, case):
     if case == "focus":
         follow_mouse(d, pointer, first, one, editor_child, editor, a, raw_a)
         return
+    if case == "typing":
+        keyboard_hidden_cursor(d, pointer, first, one, a, raw_a)
+        return
+    if case == "effects":
+        privacy_effects(d, first, a, raw_a, raw_b)
+        return
     if case == "popup":
         popup_margin(d, first, editor)
         return
     if case == "subsurface":
         subsurface(d, first)
         return
+    privacy_effects(d, first, a, raw_a, raw_b)
+    keyboard_hidden_cursor(d, pointer, first, one, a, raw_a)
+    d.action(f"focus({{window='address:{editor}'}})")
     covered = d.frame()
     hidden_a, hidden_b = covered.region(a), covered.region(b)
     check(changed(raw_a, hidden_a) > 10000 and changed(baseline.region(b), hidden_b) > 10000,
@@ -505,6 +601,8 @@ def test_display(d, fixture_only, case):
     fixture_command(floating, "close")
     print("PASS  translucent float, stationary pointer; frosted pixels respond to the backdrop and ignore target contents", flush=True)
 
+    # The frosted main window still uses the theme background for popups and child surfaces.
+    d.rules(effect="frosted")
     # GTK maps this native XDG popup outside the bounds of its toplevel.
     popup_box = (55, 310, 290, 74)
     d.cursor(160, 130)
@@ -525,6 +623,7 @@ def test_display(d, fixture_only, case):
 
     popup_margin(d, first, editor)
     subsurface(d, first)
+    d.rules()
     follow_mouse(d, pointer, first, one, editor_child, editor, a, raw_a)
     from layer_display import test_layers
     test_layers(d, pointer, first)
@@ -599,7 +698,7 @@ def test_display(d, fixture_only, case):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--module", type=Path, help="built omacy.so")
-    parser.add_argument("--case", choices=("all", "focus", "popup", "subsurface", "drag", "layer"), default="all", help="run all scenarios or a focused regression")
+    parser.add_argument("--case", choices=("all", "focus", "typing", "effects", "popup", "subsurface", "drag", "layer"), default="all", help="run all scenarios or a focused regression")
     parser.add_argument("--labwc", default="labwc", help="labwc binary (tested with 0.20.3)")
     parser.add_argument("--render-node", type=Path, default=Path("/dev/dri/renderD128"))
     parser.add_argument("--pointer-protocol", type=Path, default=Path("/usr/share/wlr-protocols/unstable/wlr-virtual-pointer-unstable-v1.xml"))

@@ -28,7 +28,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE) {
         omacy::stopRenderer();
         throw;
     }
-    return {"Omacy", "Conceal selected windows when the pointer leaves", "Infinifar", "0.1.0"};
+    return {"Omacy", "Conceal selected windows when the pointer leaves", "Infinifar", OMACY_VERSION};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {

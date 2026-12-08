@@ -1,16 +1,18 @@
 cmake_minimum_required(VERSION 3.25)
-project(Omacy VERSION 0.1.0 LANGUAGES CXX)
+project(Omacy VERSION 0.2.3 LANGUAGES CXX)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(HYPR REQUIRED IMPORTED_TARGET hyprland=0.57.2)
 pkg_check_modules(CONTROL REQUIRED IMPORTED_TARGET json-c>=0.15 wayland-server)
+pkg_check_modules(GLES REQUIRED IMPORTED_TARGET glesv2)
 
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_library(omacy MODULE native/plugin.cpp native/privacy.cpp native/control.cpp)
-target_link_libraries(omacy PRIVATE PkgConfig::HYPR PkgConfig::CONTROL)
+add_library(omacy MODULE native/plugin.cpp native/privacy.cpp native/control.cpp native/frosted.cpp)
+target_compile_definitions(omacy PRIVATE OMACY_VERSION="${PROJECT_VERSION}")
+target_link_libraries(omacy PRIVATE PkgConfig::HYPR PkgConfig::CONTROL PkgConfig::GLES)
 set_target_properties(omacy PROPERTIES PREFIX "")
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(omacy PRIVATE -fno-gnu-unique)

@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import qs.Commons as Commons
 import "Control.js" as Control
@@ -27,6 +28,15 @@ Item {
   readonly property var defaultClasses: ["org.omarchy.agent"]
   property bool preferredEnabled: true
   property var classes: defaultClasses
+  property bool revealDuringIme: false
+  property bool typingHoverSupported: false
+  property string privacyEffect: "theme"
+  property bool privacyEffectsSupported: false
+  property bool windowBlurSupported: false
+  property bool compositionHoverSupported: false
+  property bool extendedOverlayOptionsSupported: false
+  property var recentLayers: []
+  property var renderOptions: Control.readOptions()
   property string configIssue: ""
   property string configRevision: ""
   readonly property bool savingConfig: readingKind === "save-config"
@@ -69,16 +79,19 @@ Item {
     readFile("config")
   }
 
-  function saveConfig(draft, revision) {
+  function saveConfig(draft, revision, revealIme = revealDuringIme, effect = privacyEffect, options = renderOptions) {
     if (!configReady || stopping || savingConfig) return "busy"
     if (revision === "" || revision !== configRevision || configDirty || readingKind)
       return "conflict"
-    const next = Control.readClasses(draft)
+    const validOptions = Control.readOptions(options)
+    if (!validOptions || !Control.validPrivacyEffect(effect)) return "invalid"
+    const next = Control.readClasses(draft, revealIme, effect, validOptions)
     if (next === null) return "invalid"
     readingKind = "save-config"
     readTimeout.restart()
     reader.exec(["/usr/bin/python3", "-I", "-S", readerPath, readingKind,
-                 configWatcher.path, revision, JSON.stringify(next)])
+                 configWatcher.path, revision, JSON.stringify(next), JSON.stringify(revealIme), JSON.stringify(effect),
+                 JSON.stringify(validOptions)])
     return ""
   }
 
@@ -135,18 +148,25 @@ Item {
   function applyConfig(code, text) {
     const missing = code === 3
     configMissing = missing || (code !== 0 && code !== 4)
-    const next = missing ? defaultClasses : (code === 0 ? Control.readConfig(text) : null)
+    const next = missing ? { classes: defaultClasses, revealDuringIme: false, privacyEffect: "theme", options: Control.readOptions() }
+      : (code === 0 ? Control.readConfig(text) : null)
     configIssue = next !== null ? "" : (code === 0 || code === 4 ? "invalid" : "unreadable")
     configRevision = next === null ? "" : missing ? "missing" : Qt.md5(text)
-    const changed = next !== null && JSON.stringify(next) !== JSON.stringify(classes)
-    if (changed) {
-      classes = next
+    const classesChanged = next !== null && JSON.stringify(next.classes) !== JSON.stringify(classes)
+    const imeChanged = next !== null && next.revealDuringIme !== revealDuringIme
+    const effectChanged = next !== null && next.privacyEffect !== privacyEffect
+    const optionsChanged = next !== null && JSON.stringify(next.options) !== JSON.stringify(renderOptions)
+    if (classesChanged) {
+      classes = next.classes
       saveState()
     }
+    if (imeChanged) revealDuringIme = next.revealDuringIme
+    if (effectChanged) privacyEffect = next.privacyEffect
+    if (optionsChanged) renderOptions = next.options
     if (!configReady) {
       configReady = true
       if (socketPath) channel.connected = true
-    } else if (changed) {
+    } else if (classesChanged || imeChanged || effectChanged || optionsChanged) {
       sendConfiguration()
     }
   }
@@ -157,13 +177,20 @@ Item {
     pendingSeq = sequence
     backendStatus = "pending"
     ackTimer.restart()
-    channel.write(Control.request(pendingSeq, preferredEnabled, classes, tint))
+    const effect = Control.rendererEffect(privacyEffect, windowBlurSupported)
+    const options = Control.rendererOptions(renderOptions, extendedOverlayOptionsSupported)
+    channel.write(Control.request(pendingSeq, preferredEnabled, classes, tint, revealDuringIme, effect, options))
     channel.flush()
   }
 
   function connectionFailed(status) {
     if (stopping) return
     confirmedProtection = false
+    typingHoverSupported = false
+    privacyEffectsSupported = false
+    windowBlurSupported = false
+    compositionHoverSupported = false
+    extendedOverlayOptionsSupported = false
     ackTimer.stop()
     pendingSeq = 0
     replyFragment = ""
@@ -204,18 +231,36 @@ Item {
       const result = Control.acknowledgement(replyFragment + part, pendingSeq, preferredEnabled, classes.length)
       replyFragment = ""
       fragmentBytes = 0
-      if (result === "unconfirmed") {
+      if (result.status === "unconfirmed") {
         rejectConnection()
         return
       }
-      if (result !== "stale") {
+      if (result.status !== "stale") {
+        const switchToWindowBlur = privacyEffect === "window-blur" && !windowBlurSupported && result.windowBlurSupported
+        const applyExtendedOptions = !extendedOverlayOptionsSupported && result.extendedOverlayOptionsSupported
+          && (renderOptions.blurStrength !== 72 || renderOptions.ignoredApps.length > 0)
         pendingSeq = 0
         ackTimer.stop()
         retryDelay = 1000
-        backendStatus = result
-        confirmedProtection = result === "on" || result === "empty"
+        typingHoverSupported = result.typingHoverSupported
+        privacyEffectsSupported = result.privacyEffectsSupported
+        windowBlurSupported = result.windowBlurSupported
+        compositionHoverSupported = result.compositionHoverSupported
+        extendedOverlayOptionsSupported = result.extendedOverlayOptionsSupported
+        backendStatus = result.status
+        confirmedProtection = result.status === "on" || result.status === "empty"
+        if (switchToWindowBlur || applyExtendedOptions) sendConfiguration()
       }
       start = end + 1
+    }
+  }
+
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      if (event?.name !== "openlayer") return
+      const name = Control.layerName(String(event.data ?? ""))
+      if (name !== null) root.recentLayers = [name].concat(root.recentLayers.filter(value => value !== name)).slice(0, 32)
     }
   }
 

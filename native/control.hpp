@@ -11,7 +11,19 @@ struct wl_event_source;
 
 namespace omacy {
 
-using ApplyRules = void (*)(const std::vector<std::string>& classes, uint32_t tintRgb);
+enum class PrivacyEffect { Theme, Frosted, WindowBlur };
+struct RenderOptions {
+    bool keepVisibleWhileTyping = false;
+    bool revealDuringComposition = false;
+    PrivacyEffect effect = PrivacyEffect::Theme;
+    int blurStrength = 72;
+    std::vector<std::string> ignoredLayers;
+    std::vector<std::string> ignoredApps;
+
+    bool operator==(const RenderOptions&) const = default;
+};
+
+using ApplyRules = void (*)(const std::vector<std::string>& classes, uint32_t tintRgb, const RenderOptions& options);
 
 // The single connected shell service owns the effects for this compositor instance.
 class ControlServer {

@@ -14,11 +14,65 @@ function utf8Length(text) {
   return size
 }
 
-function request(seq, enabled, classes, tint) {
-  return JSON.stringify({ v: 1, seq: seq, enabled: enabled, classes: classes, tint: tint }) + "\n"
+function validPrivacyEffect(value) {
+  return value === "theme" || value === "frosted" || value === "window-blur"
 }
 
-function readClasses(input) {
+function rendererEffect(selected, windowBlurSupported) {
+  return selected === "window-blur" && !windowBlurSupported ? "theme" : selected
+}
+
+function readOptions(config = {}) {
+  const strength = config.blurStrength === undefined ? 72 : config.blurStrength
+  if (![52, 62, 72, 90, 110].includes(strength)) return null
+  const layers = config.ignoredLayers === undefined ? [] : config.ignoredLayers
+  if (!Array.isArray(layers) || layers.length > 32) return null
+  if (config.revealDuringComposition !== undefined && typeof config.revealDuringComposition !== "boolean") return null
+  const normalized = new Set()
+  for (const layer of layers) {
+    const name = layerName(layer)
+    if (name === null) return null
+    normalized.add(name)
+  }
+  const apps = config.ignoredApps === undefined ? [] : config.ignoredApps
+  if (!Array.isArray(apps) || apps.length > 32) return null
+  const ignoredApps = readClasses(apps)
+  if (ignoredApps === null) return null
+  return { blurStrength: Math.min(strength, 72), ignoredLayers: Array.from(normalized).sort(), ignoredApps: ignoredApps.sort(),
+           revealDuringComposition: config.revealDuringComposition === true }
+}
+
+function layerName(value) {
+  if (typeof value !== "string" || !value.length || value.length > 128 || /[^A-Za-z0-9._-]/.test(value)) return null
+  return value === "openlogi" ? "openlogi-action-ring" : value
+}
+
+function exceptionEntry(text) {
+  if (text.startsWith("layer:")) {
+    const name = layerName(text.slice(6))
+    return name === null ? null : { kind: "layer", name: name }
+  }
+  const name = text.startsWith("app:") ? text.slice(4) : text
+  return readClasses([name]) === null ? null : { kind: "app", name: name }
+}
+
+function rendererOptions(options, extended) {
+  if (extended) return options
+  return { blurStrength: 72, ignoredLayers: options.ignoredLayers, revealDuringComposition: options.revealDuringComposition }
+}
+
+function request(seq, enabled, classes, tint, revealDuringIme = false, privacyEffect = "theme", options = {}) {
+  const frame = { v: 1, seq: seq, enabled: enabled, classes: classes, tint: tint }
+  if (revealDuringIme) frame.revealDuringIme = true
+  if (privacyEffect !== "theme") frame.privacyEffect = privacyEffect
+  if (options.blurStrength !== undefined) frame.blurStrength = options.blurStrength
+  if (options.ignoredLayers?.length) frame.ignoredLayers = options.ignoredLayers
+  if (options.ignoredApps?.length) frame.ignoredApps = options.ignoredApps
+  if (options.revealDuringComposition) frame.revealDuringComposition = true
+  return JSON.stringify(frame) + "\n"
+}
+
+function readClasses(input, revealDuringIme = false, privacyEffect = "theme", options = {}) {
   if (!Array.isArray(input)) return null
   const unique = new Set()
   for (const value of input) {
@@ -30,7 +84,7 @@ function readClasses(input) {
   }
   const classes = Array.from(unique)
   // Reserve space for the longest sequence number, JSON escapes and the newline.
-  if (utf8Length(request(2147483647, false, classes, "#ffffff")) > 65536) return null
+  if (utf8Length(request(2147483647, false, classes, "#ffffff", revealDuringIme, privacyEffect, options)) > 65536) return null
   return classes
 }
 
@@ -39,7 +93,15 @@ function readConfig(text) {
   if (text.length > 262144 || utf8Length(text) > 262144) return null
   try {
     const config = JSON.parse(text)
-    return config ? readClasses(config.classes) : null
+    if (!config || (config.revealDuringIme !== undefined && typeof config.revealDuringIme !== "boolean"))
+      return null
+    const privacyEffect = config.privacyEffect === undefined ? "theme" : config.privacyEffect
+    if (!validPrivacyEffect(privacyEffect)) return null
+    const options = readOptions(config)
+    if (!options) return null
+    const revealDuringIme = config.revealDuringIme === true
+    const classes = readClasses(config.classes, revealDuringIme, privacyEffect, options)
+    return classes === null ? null : { classes: classes, revealDuringIme: revealDuringIme, privacyEffect: privacyEffect, options: options }
   } catch (error) {
     return null
   }
@@ -83,15 +145,19 @@ function acknowledgement(line, pendingSeq, preferredEnabled, ruleCount) {
   try {
     reply = JSON.parse(line)
   } catch (error) {
-    return "unconfirmed"
+    return { status: "unconfirmed", imeSupported: false }
   }
   if (!reply || !Number.isInteger(reply.seq) || reply.seq < 1 || reply.seq > 2147483647)
-    return "unconfirmed"
-  if (reply.seq !== pendingSeq) return "stale"
+    return { status: "unconfirmed", imeSupported: false }
+  if (reply.seq !== pendingSeq) return { status: "stale", imeSupported: false }
   if (reply.ok !== true || reply.enabled !== preferredEnabled
-      || reply.count !== (preferredEnabled ? ruleCount : 0)) return "unconfirmed"
-  if (!preferredEnabled) return "off"
-  return ruleCount === 0 ? "empty" : "on"
+      || reply.count !== (preferredEnabled ? ruleCount : 0))
+    return { status: "unconfirmed", imeSupported: false }
+  const status = !preferredEnabled ? "off" : ruleCount === 0 ? "empty" : "on"
+  return { status: status, imeSupported: reply.imeSupported === true, privacyEffectsSupported: reply.privacyEffectsSupported === true,
+           windowBlurSupported: reply.windowBlurSupported === true, typingHoverSupported: reply.typingHoverSupported === true,
+           overlayOptionsSupported: reply.overlayOptionsSupported === true, compositionHoverSupported: reply.compositionHoverSupported === true,
+           extendedOverlayOptionsSupported: reply.extendedOverlayOptionsSupported === true }
 }
 
 function tooltip(lines) {
