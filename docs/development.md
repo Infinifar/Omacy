@@ -2,7 +2,7 @@
 
 ## Rendering and the Hyprland API
 
-Omacy replaces a concealed window’s surface draw commands in their original stacking order. Blur samples the backdrop where Hyprland supports it. The replacement discards the client’s original draw, so its text is absent from the resulting frame. The shell uses a local Unix socket to send exact class names, the switch state and the theme tint. It does not poll the compositor or read window titles or contents.
+Omacy replaces a concealed window’s surface draw commands in their original stacking order. Blur samples the backdrop where Hyprland supports it. The theme background discards the client’s original draw. Both glass effects retain coarse colors from the main surface, so unusually large text or symbols may remain recognizable. The shell uses a local Unix socket to send exact class names, the switch state and the theme tint. It does not poll the compositor or read window titles or contents.
 
 The renderer currently targets Hyprland 0.57.2. [`native/privacy.cpp`](../native/privacy.cpp) groups the private members accessed by the module. These include render-pass entries, popup fade ownership, drag state, focus-rule bookkeeping and whether Hyprland hid the cursor on a key press. The public window transformer works on the main pass. Popups and closing snapshots go through separate paths. Keep the module’s ABI check when switching to public C++ interfaces. Upstream commit `361cb00` still keeps render-pass entries private and limits the transformer to the main pass. [Render-pass header](https://github.com/hyprwm/Hyprland/blob/361cb009d331c0a17f9138e0c52c0ad2c7c92592/src/render/pass/Pass.hpp) · [Window transformer](https://github.com/hyprwm/Hyprland/blob/361cb009d331c0a17f9138e0c52c0ad2c7c92592/src/render/transformer/Transformer.hpp)
 
@@ -42,9 +42,23 @@ The theme background uses Hyprland's backdrop blur where available. Frosted glas
 
 Validate the frosted effect with fixed synthetic content and a controlled backdrop. A broad change to the client's colors must alter the frosted output. High-contrast text must lose its glyph edges. Switching effects must repaint an idle protected window, and moving the pointer over it must restore the original window. Unsupported surfaces must still pass the existing concealment tests.
 
+### Reusing sampled colors
+
+Each main surface and output can reuse its own 8×6 or 24×18 texture. The cache holds at most 64 grids in order of recent use. It retains weak references to the surface, window, output monitor and source texture. Only the sampled color grid has a persistent texture allocation. The client buffer is marked in use only when the shader reads it. The live theme backdrop, opacity, rounding and clip are still drawn on every affected frame.
+
+A buffer, damage, viewport, scale or transform commit invalidates the result even when the client reuses its texture. A change to the crop, effective size or source texture also forces a new sample. Damage for a concealed source change covers the window before Hyprland records its buffer history. While the pointer reveals a window, ordinary damage applies. Moving away can reuse an unchanged grid. A redraw of an unrelated overlay no longer expands to the entire protected window on a cache hit. Closing a window, changing its class, changing rules or disabling the renderer clears the relevant entries.
+
+For a performance check, count calls to `glDrawArrays` in `blurredColors` in a disposable build. Warm up two 540×260 windows on a 1280×720 output, then alternate the fixture patterns 12 times on a 100×64 floating window over the first target. Repeat with changes to the target itself. This comparison used a nested Hyprland 0.57.2 session. Absolute counts vary with frame scheduling. These counts measure grid generation only and give no estimate of GPU time.
+
+| Source of updates | Effect | v0.2.3 | With cache |
+| --- | --- | ---: | ---: |
+| Floating window | Window blur, Light | 13 | 0 |
+| Floating window | Frosted glass | 14 | 0 |
+| Protected window | Window blur, Light | 12 | 12 |
+
 ## Validation
 
-Run the manifest validator before linting the QML files. Quickshell supplies the `qs` import namespace at runtime. For Qt’s standalone linter, map it in a temporary directory outside the checkout. Build the native module as described in the [installation guide](../README.md#install), then run `ctest --test-dir "$omacy_build" --output-on-failure`. [Design notes](superpowers/specs/2026-12-08-omacy-design.md)
+Run the manifest validator before linting the QML files. Quickshell supplies the `qs` import namespace at runtime. For Qt’s standalone linter, map it in a temporary directory outside the checkout. Use an out-of-tree build for development. The installer builds in a disposable staging directory with tests disabled. [Design notes](superpowers/specs/2026-12-08-omacy-design.md)
 
 ```sh
 omarchy plugin validate .
@@ -53,7 +67,15 @@ ln -s "${OMARCHY_PATH:-/usr/share/omarchy}/shell" "$omacy_imports/qs"
 /usr/lib/qt6/bin/qmllint -W 0 -I "$omacy_imports" BarWidget.qml Panel.qml Service.qml Control.js
 unlink "$omacy_imports/qs"
 rmdir "$omacy_imports"
+omacy_build=$(mktemp -d)
+cmake -S . -B "$omacy_build" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$omacy_build" --parallel 2
+ctest --test-dir "$omacy_build" --output-on-failure
 ```
+
+The panel test uses Qt Test offscreen with the installed Omarchy controls and a temporary shell host. It exercises settings reload, pending edits, dropdown selection and short screens without launching Quickshell. The installer tests substitute disposable commands and a temporary home for failure cases.
+
+The settings service updates all fields before publishing a new configuration revision. A clean panel can reload synchronously. Unsaved changes, including entries in either text field, require explicit reload on conflict. Both fields are validated together before the save helper writes anything. New app entries are mutually exclusive across the two lists. Existing overlapping configuration files still give protection priority.
 
 ### Translations · 翻译贡献
 
@@ -81,7 +103,9 @@ For the display test, install labwc (tested with 0.20.3), Bubblewrap, grim, wtyp
 /usr/bin/python3 tests/isolated_display.py --module "$omacy_build/omacy.so"
 ```
 
-Use `--help` for alternative paths to the render node, labwc and the virtual-pointer protocol. The full display suite ran in a local isolated compositor. On a physical Omarchy 4.6 desktop with one 1× display, right-click positioning, keeping the panel stationary, Escape and the OmaPlug settings entry were verified in the running shell. Settings placement on mixed-DPI physical monitors or with the bar on a side or bottom edge, and hardware KMS direct scanout, still need hands-on acceptance.
+The default suite includes `--case cache` for independent windows, hover updates, floating overlays and resizing. Run `--case install` separately to build from local sources twice and check first install, replacement, rollback and recovery after a rejected load under a private HOME. It verifies that the module masks a test window after each switch. The real installer runs only on explicit invocation. It stages files under `~/.local/lib/omacy`, serializes installs with a directory lock, checks the build ABI, and switches the module with an atomic rename. A disconnected shell releases protection until it reconnects. The last different native build is retained as `omacy.previous.so`.
+
+Use `--help` for alternative paths to the render node, labwc and the virtual-pointer protocol. The full display suite ran in a local isolated compositor. An earlier version passed right-click positioning, keeping the panel stationary, Escape and the OmaPlug settings entry on a physical Omarchy 4.6 desktop with one 1× display. The scrollable panel was tested offscreen. Check it in the running shell, including mixed-DPI physical monitors and side or bottom bars. Hardware KMS direct scanout also needs hands-on acceptance.
 
 ### Demo recording
 

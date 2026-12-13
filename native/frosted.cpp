@@ -1,6 +1,7 @@
 #include "frosted.hpp"
 #include "control.hpp"
 
+#include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/protocols/core/Compositor.hpp>
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/render/SurfaceBufferUse.hpp>
@@ -8,7 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <optional>
+#include <list>
 #include <utility>
 
 namespace omacy {
@@ -116,15 +117,14 @@ GLuint compile(GLenum type, const char* source) {
 
 struct FrostedResources {
     int columns, rows;
-    SP<Render::ITexture> texture;
     GLuint program = 0, vao = 0, framebuffer = 0, sampler = 0;
     GLint sourceUniform = -1, gridUniform = -1, opaqueUniform = -1;
     GLint sourceBoxUniform = -1, footprintUniform = -1, windowBlurUniform = -1;
-    bool attempted = false;
+    bool attempted = false, ready = false;
 
     bool prepare() {
         if (attempted)
-            return static_cast<bool>(texture);
+            return ready;
         attempted = true;
         const GLuint vert = compile(GL_VERTEX_SHADER, vertex);
         const GLuint frag = compile(GL_FRAGMENT_SHADER, fragment);
@@ -156,21 +156,27 @@ struct FrostedResources {
         glSamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glSamplerParameteri(sampler, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 
-        auto output = g_pHyprRenderer->createTexture(true);
-        if (!output)
-            return false;
-        output->allocate({columns, rows}, DRM_FORMAT_ARGB8888);
-        if (!output->ok())
-            return false;
-        glBindTexture(GL_TEXTURE_2D, output->m_texID);
-        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, columns, rows);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
-        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, output->m_texID, 0);
-        if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-            return false;
-        texture = std::move(output);
+        ready = true;
         return true;
     }
+
+    bool bindOutput(SP<Render::ITexture>& output) const {
+        if (!output) {
+            auto target = g_pHyprRenderer->createTexture(true);
+            if (!target)
+                return false;
+            target->allocate({columns, rows}, DRM_FORMAT_ARGB8888);
+            if (!target->ok())
+                return false;
+            glBindTexture(GL_TEXTURE_2D, target->m_texID);
+            glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, columns, rows);
+            output = std::move(target);
+        }
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, output->m_texID, 0);
+        return glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    }
+
     void release() {
         if (!attempted)
             return;
@@ -189,12 +195,82 @@ struct FrostedResources {
 FrostedResources frosted{8, 6};
 FrostedResources windowBlurred{24, 18};
 
-SP<Render::ITexture> blurredColors(const Render::ITexture& source, const CBox& crop, const Vector2D& logicalSize, bool windowBlur, int strength) {
+// Only the downsampled result outlives a draw. A client may reuse the same
+// texture and buffer for changed pixels, so texture identity alone is unsafe.
+struct Grid {
+    WP<CWLSurfaceResource> surface;
+    PHLWINDOWREF window;
+    PHLMONITORREF monitor;
+    WP<Render::ITexture> source;
+    SP<Render::ITexture> output;
+    CBox crop;
+    Vector2D logicalSize;
+    bool windowBlur;
+    int strength;
+    bool valid = false;
+    bool concealed = true;
+    CHyprSignalListener commit;
+
+    Grid(const CSurfacePassElement::SRenderData& data, CBox crop, Vector2D size, bool blur, int strength)
+        : surface(data.surface), window(data.pWindow), monitor(data.pMonitor), crop(crop), logicalSize(size), windowBlur(blur), strength(strength) {
+        commit = data.surface->m_events.commit.listen([this] {
+            const auto owner = surface.lock();
+            if (!owner || !valid)
+                return;
+            const auto& changed = owner->m_current.updated.bits;
+            if (!(changed.buffer || changed.damage || changed.viewport || changed.scale || changed.transform))
+                return;
+            valid = false;
+            if (!concealed)
+                return;
+            // Neighboring samples can change too. Include the full footprint
+            // before Hyprland takes its damage history for each swapchain.
+            if (const auto win = window.lock(); win && win->mapped())
+                g_pHyprRenderer->damageWindow(win);
+        });
+    }
+
+    Grid(const Grid&) = delete;
+    Grid& operator=(const Grid&) = delete;
+};
+
+// Keep the cache bounded even with many workspaces. In-flight pass elements
+// keep their own references, including when a grid is evicted before draw.
+std::list<SP<Grid>> grids;
+
+SP<Grid> gridFor(const CSurfacePassElement::SRenderData& data, const CBox& crop, const Vector2D& size, bool blur, int strength) {
+    constexpr std::size_t maxGrids = 64;
+    const auto found = std::ranges::find_if(grids, [&](const auto& g) {
+        return g->surface == data.surface && g->window == data.pWindow && g->monitor == data.pMonitor &&
+               g->windowBlur == blur && g->strength == strength;
+    });
+    if (found != grids.end()) {
+        auto& grid = **found;
+        grid.concealed = true;
+        if (grid.crop != crop || grid.logicalSize != size) {
+            grid.valid = false;
+            grid.crop = crop;
+            grid.logicalSize = size;
+        }
+        grids.splice(grids.begin(), grids, found);
+    } else {
+        std::erase_if(grids, [](const auto& g) { return g->surface.expired() || g->monitor.expired(); });
+        if (grids.size() >= maxGrids)
+            grids.pop_back();
+        grids.push_front(makeShared<Grid>(data, crop, size, blur, strength));
+    }
+    return grids.front();
+}
+
+bool blurredColors(const Render::ITexture& source, Grid& grid) {
     const DrawState state;
+    const auto& crop = grid.crop;
+    const auto& logicalSize = grid.logicalSize;
+    const bool windowBlur = grid.windowBlur;
+    const int strength = grid.strength;
     auto& resources = windowBlur ? windowBlurred : frosted;
-    if (!resources.prepare())
-        return nullptr;
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resources.framebuffer);
+    if (!resources.prepare() || !resources.bindOutput(grid.output))
+        return false;
     glViewport(0, 0, resources.columns, resources.rows);
     glBindVertexArray(resources.vao);
     glUseProgram(resources.program);
@@ -214,14 +290,14 @@ SP<Render::ITexture> blurredColors(const Render::ITexture& source, const CBox& c
     constexpr std::array<GLfloat, 4> clear{};
     glClearBufferfv(GL_COLOR, 0, clear.data());
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    return glGetError() == GL_NO_ERROR ? resources.texture : nullptr;
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+    return glGetError() == GL_NO_ERROR;
 }
 
 class FrostedPass : public CRectPassElement {
   public:
-    FrostedPass(const SRectData& matte, const CSurfacePassElement::SRenderData& source, const CBox& crop, bool windowBlur, int strength)
-        : CRectPassElement(matte), surface(source.surface), texture(source.texture), crop(crop),
-          logicalSize(matte.box.size() / source.pMonitor->m_scale), windowBlur(windowBlur), strength(strength) {}
+    FrostedPass(const SRectData& matte, const CSurfacePassElement::SRenderData& source, SP<Grid> grid)
+        : CRectPassElement(matte), surface(source.surface), texture(source.texture), grid(std::move(grid)) {}
 
     ePassElementType type() override { return EK_CUSTOM; }
     const char* passName() override { return "OmacyFrostedPass"; }
@@ -229,15 +305,22 @@ class FrostedPass : public CRectPassElement {
     std::vector<UP<IPassElement>> draw(Render::CRenderContext& ctx) override {
         std::vector<UP<IPassElement>> result;
         result.emplace_back(makeUnique<CRectPassElement>(m_data));
-        // Reading the texture is a buffer use even when the original draw was discarded.
-        const auto& buffer = surface->m_current.buffer;
-        if (buffer && !buffer->isSynchronous())
-            Render::addSurfaceBufferUse(ctx.m_usedAsyncBuffers, surface, buffer);
-        if (auto tex = blurredColors(*texture, crop, logicalSize, windowBlur, strength)) {
+        if (!grid->valid || grid->source != texture) {
+            // Only resampling reads the client buffer. A cache hit composites
+            // our small private texture over a freshly drawn theme backdrop.
+            const auto& buffer = surface->m_current.buffer;
+            if (buffer && !buffer->isSynchronous())
+                Render::addSurfaceBufferUse(ctx.m_usedAsyncBuffers, surface, buffer);
+            grid->valid = blurredColors(*texture, *grid);
+            grid->source = texture;
+            if (!grid->valid)
+                grid->output.reset();
+        }
+        if (grid->valid) {
             CTexPassElement::SRenderData image;
-            image.tex = std::move(tex);
+            image.tex = grid->output;
             image.box = m_data.box;
-            image.a = (windowBlur ? 0.90F : 0.42F) * m_data.blurA;
+            image.a = (grid->windowBlur ? 0.90F : 0.42F) * m_data.blurA;
             image.round = m_data.round;
             image.roundingPower = m_data.roundingPower;
             image.clipBox = m_data.clipBox;
@@ -250,14 +333,11 @@ class FrostedPass : public CRectPassElement {
   private:
     SP<CWLSurfaceResource> surface;
     SP<Render::ITexture> texture;
-    CBox crop;
-    Vector2D logicalSize;
-    bool windowBlur;
-    int strength;
+    SP<Grid> grid;
 };
 }
 
-UP<IPassElement> frostedPass(const CRectPassElement::SRectData& matte, const CSurfacePassElement::SRenderData& source, PrivacyEffect effect, int strength) {
+UP<IPassElement> frostedPass(Render::CRenderContext& ctx, const CRectPassElement::SRectData& matte, const CSurfacePassElement::SRenderData& source, PrivacyEffect effect, int strength) {
     if (!source.mainSurface || source.popup || source.surfaceCounter != 0 || !source.surface || !source.texture || !source.texture->ok() ||
         (source.texture->m_type != Render::TEXTURE_RGBA && source.texture->m_type != Render::TEXTURE_RGBX) ||
         source.texture->m_transform != HYPRUTILS_TRANSFORM_NORMAL || source.surface->m_current.transform != WL_OUTPUT_TRANSFORM_NORMAL)
@@ -274,10 +354,37 @@ UP<IPassElement> frostedPass(const CRectPassElement::SRectData& matte, const CSu
     }
     if (crop.w < frosted.columns || crop.h < frosted.rows)
         return nullptr;
-    return makeUnique<FrostedPass>(matte, source, crop, effect == PrivacyEffect::WindowBlur, strength);
+    auto grid = gridFor(source, crop, matte.box.size() / source.pMonitor->m_scale, effect == PrivacyEffect::WindowBlur, strength);
+    if (!grid->valid || grid->source != source.texture) {
+        auto footprint = CRegion{matte.box};
+        if (!matte.clipBox.empty())
+            footprint.intersect(matte.clipBox);
+        if (!ctx.m_data.damage.copy().intersect(footprint).empty()) {
+            ctx.m_data.damage.add(footprint);
+            ctx.m_data.finalDamage.add(footprint);
+        }
+    }
+    return makeUnique<FrostedPass>(matte, source, std::move(grid));
+}
+
+void suspendFrostedCache(const PHLWINDOW& window) {
+    // Keep the sampled colors across hover. A commit while revealed still
+    // invalidates them, but that window now uses normal compositor damage.
+    for (auto& grid : grids) {
+        if (grid->window == window)
+            grid->concealed = false;
+    }
+}
+
+void clearFrostedCache(const PHLWINDOW& window) {
+    if (!window)
+        grids.clear();
+    else
+        std::erase_if(grids, [&](const auto& g) { return g->window == window; });
 }
 
 void releaseFrostedResources() {
+    clearFrostedCache();
     frosted.release();
     windowBlurred.release();
 }

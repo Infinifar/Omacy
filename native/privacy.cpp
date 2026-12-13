@@ -340,12 +340,15 @@ bool updateHover() {
     revealed = next;
     if (old && old->mapped())
         g_pHyprRenderer->damageWindow(old, true);
-    if (next)
+    if (next) {
+        suspendFrostedCache(next);
         g_pHyprRenderer->damageWindow(next, true);
+    }
     return true;
 }
 
 void recordClose(PHLWINDOW window) {
+    clearFrostedCache(window);
     if (window == composingWindow.lock())
         clearComposition();
     // Weak pointer identity is stable after destruction. This keeps ownership
@@ -536,20 +539,8 @@ void redact(Render::CRenderPass& pass, Render::CRenderContext& ctx, const PHLWIN
             if (matte.box.empty())
                 return true;
             auto softened = allowFrost && renderOptions.effect != PrivacyEffect::Theme
-                ? frostedPass(matte, data, renderOptions.effect, renderOptions.blurStrength) : nullptr;
-            if (softened) {
-                // A small change may affect neighboring color averages.
-                auto footprint = CRegion{matte.box};
-                if (!matte.clipBox.empty())
-                    footprint.intersect(matte.clipBox);
-                if (!ctx.m_data.damage.copy().intersect(footprint).empty()) {
-                    ctx.m_data.damage.add(footprint);
-                    ctx.m_data.finalDamage.add(footprint);
-                }
-                entry.element = std::move(softened);
-            } else {
-                entry.element = makeUnique<CRectPassElement>(matte);
-            }
+                ? frostedPass(ctx, matte, data, renderOptions.effect, renderOptions.blurStrength) : nullptr;
+            entry.element = softened ? std::move(softened) : makeUnique<CRectPassElement>(matte);
         }
         return false;
     });
@@ -637,6 +628,7 @@ void startRenderer() {
         }
     }));
     listeners.emplace_back(events.window.class_.listen([](PHLWINDOW window) {
+        clearFrostedCache(window);
         if (window == composingWindow.lock() && !matches(window))
             clearComposition();
         if (!classes.empty() && window->mapped()) {
@@ -661,6 +653,7 @@ void configureRenderer(const std::vector<std::string>& next, std::uint32_t tintR
         updateFocusRule(previous);
     else if (!optionsChanged && (tint.getAsHex() & 0xffffffU) == tintRgb)
         return;
+    clearFrostedCache();
     tint = CHyprColor(std::uint64_t(0xff000000U | tintRgb));
     if (!matches(revealed.lock()))
         revealed.reset();

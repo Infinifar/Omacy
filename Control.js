@@ -56,6 +56,25 @@ function exceptionEntry(text) {
   return readClasses([name]) === null ? null : { kind: "app", name: name }
 }
 
+// Validate both edits as one transaction. An invalid entry must not cause
+// Save and apply to silently drop either field or write a partial draft.
+function withEntries(classes, options, app, exception, revealIme, effect) {
+  const next = Object.assign({}, options)
+  const entry = exception ? exceptionEntry(exception) : null
+  if (exception && !entry) return { error: "invalid" }
+  if (entry) {
+    const key = entry.kind === "layer" ? "ignoredLayers" : "ignoredApps"
+    if (!next[key].includes(entry.name)) next[key] = next[key].concat(entry.name).sort()
+  }
+  const ids = app ? classes.concat(app) : classes
+  if ((app && next.ignoredApps.includes(app)) || (entry?.kind === "app" && ids.includes(entry.name)))
+    return { error: "overlap" }
+  const checked = readOptions(next)
+  if (!checked) return { error: "invalid" }
+  const result = readClasses(ids, revealIme, effect, checked)
+  return result === null ? { error: "invalid" } : { classes: result, options: checked }
+}
+
 function rendererOptions(options, extended) {
   if (extended) return options
   return { blurStrength: 72, ignoredLayers: options.ignoredLayers, revealDuringComposition: options.revealDuringComposition }

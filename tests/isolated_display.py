@@ -490,6 +490,78 @@ def subsurface(d, agent):
     print("PASS  native wl_subsurface texture buffers, privacy and owner hover", flush=True)
 
 
+def cache_pixels(d, first, second, one, a, b):
+    fixture_command(second, "B")
+    for effect in ("frosted", "window-blur"):
+        d.rules(effect=effect, blurStrength=52)
+        before = d.frame()
+        overlay, overlay_id = d.app("overlay", "cache-overlay", 92, 90, 100, 64)
+        for pattern in ("B", "A", "B"):
+            fixture_command(overlay, pattern)
+            check(d.frame().region(b) == before.region(b), "Other window's grid changed during overlay redraw")
+        d.move(overlay_id, 710, 405)
+        check(d.frame().region(a) == before.region(a), "Removing overlay did not restore the same grid")
+        d.cursor(160, 130)
+        fixture_command(first, "B")
+        d.frame()
+        d.cursor(100, 470)
+        updated = d.frame()
+        check(changed(updated.region(a), before.region(a)) > 10000 and updated.region(b) == before.region(b),
+              "Source change did not update just its own grid")
+        fixture_command(first, "A")
+        d.action(f"window.resize({{window='address:{one}',x=464,y=250}})")
+        d.frame()
+        d.action(f"window.resize({{window='address:{one}',x=540,y=260}})")
+        d.move(one, 52, 48)
+        check(d.frame().region(a) == before.region(a), "Resizing left stale grid pixels")
+        fixture_command(overlay, "close")
+    fixture_command(second, "A")
+    d.rules()
+    print("PASS  independent grids, overlay repaint, source updates and resize", flush=True)
+
+
+def install_renderer(d, sample, raw):
+    # ROOT and HOME belong to the private Bubblewrap namespace.
+    check(Path(d.env["HOME"]) == ROOT / "home", "Installer test requires a disposable home")
+    module = Path(d.env["HOME"]) / ".local/lib/omacy/omacy.so"
+    previous = module.with_name("omacy.previous.so")
+    command = [sys.executable, "-I", str(ROOT / "source/install.py")]
+
+    def install(*args, success=True):
+        result = subprocess.run([*command, *args], env=d.env, timeout=240,
+                                stderr=None if success else subprocess.PIPE, text=True)
+        if success:
+            result.check_returncode()
+        else:
+            check(result.returncode != 0 and "plugin load failed" in result.stderr,
+                  f"Incorrect response to a rejected load: {result.stderr}")
+        check(any(p["name"] == "Omacy" for p in json.loads(d.ctl("-j", "plugin", "list"))), "Plugin missing")
+        d.stream, connection = d.connect()
+        d.rules(effect="window-blur")
+        check(changed(d.frame().region(sample), raw) > 10000, "Renderer is loaded but masking failed")
+        d.stream.close()
+        connection.close()
+        d.frame()
+
+    install()
+    check(not previous.exists(), "First install left a false backup")
+    # A harmless ELF trailer distinguishes a previous build even with the same sources.
+    check(d.ctl("plugin", "unload", str(module)) == "ok", "Could not unload fresh build")
+    older = (ROOT / "omacy.so").read_bytes() + b"previous"
+    staged = ROOT / "older.so"
+    staged.write_bytes(older)
+    staged.replace(module)
+    check(d.ctl("plugin", "load", str(module)) == "ok", "Could not load previous build")
+    install()
+    check(previous.read_bytes() == older and module.read_bytes() != older, "Upgrade did not keep the previous build")
+    install("--rollback")
+    check(module.read_bytes() == older and previous.read_bytes() != older, "Rollback did not restore previous file")
+    previous.write_bytes(b"invalid renderer")
+    install("--rollback", success=False)
+    check(module.read_bytes() == older, "Rejected load did not restore the running file")
+    print("PASS  first install, hot upgrade, rollback and automatic recovery with live masking", flush=True)
+
+
 def test_display(d, fixture_only, case):
     if not fixture_only:
         pointer = d.spawn([str(ROOT / "pointer"), str(d.wayland)], d.env, "pointer", True)
@@ -520,9 +592,17 @@ def test_display(d, fixture_only, case):
     if fixture_only:
         return
 
+    if case == "install":
+        install_renderer(d, a, raw_a)
+        return
     check(d.ctl("plugin", "load", str(ROOT / "omacy.so")) == "ok", "Hyprland could not load module")
     d.stream, connection = d.connect()
     d.rules()
+    if case in ("all", "cache"):
+        cache_pixels(d, first, second, one, a, b)
+        d.action(f"focus({{window='address:{editor}'}})")
+        if case == "cache":
+            return
     if case == "layer":
         from layer_display import test_layers
         test_layers(d, pointer, first, required=True)
@@ -698,7 +778,7 @@ def test_display(d, fixture_only, case):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--module", type=Path, help="built omacy.so")
-    parser.add_argument("--case", choices=("all", "focus", "typing", "effects", "popup", "subsurface", "drag", "layer"), default="all", help="run all scenarios or a focused regression")
+    parser.add_argument("--case", choices=("all", "focus", "typing", "effects", "popup", "subsurface", "drag", "layer", "cache", "install"), default="all", help="run all scenarios or a focused regression")
     parser.add_argument("--labwc", default="labwc", help="labwc binary (tested with 0.20.3)")
     parser.add_argument("--render-node", type=Path, default=Path("/dev/dri/renderD128"))
     parser.add_argument("--pointer-protocol", type=Path, default=Path("/usr/share/wlr-protocols/unstable/wlr-virtual-pointer-unstable-v1.xml"))
@@ -728,6 +808,11 @@ def main():
         temp = Path(directory)
         for folder in ("run", "home", "config", "cache", "data", "state", "empty"):
             (temp / folder).mkdir(mode=0o700)
+        if args.case == "install":
+            source = temp / "source"
+            shutil.copytree(TESTS.parent / "native", source / "native")
+            for name in ("CMakeLists.txt", "install.py"):
+                shutil.copyfile(TESTS.parent / name, source / name)
         if not args.fixtures_only:
             shutil.copyfile(args.module, temp / "omacy.so")
             protocol = args.pointer_protocol.resolve(strict=True)

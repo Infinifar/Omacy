@@ -151,7 +151,6 @@ Item {
     const next = missing ? { classes: defaultClasses, revealDuringIme: false, privacyEffect: "theme", options: Control.readOptions() }
       : (code === 0 ? Control.readConfig(text) : null)
     configIssue = next !== null ? "" : (code === 0 || code === 4 ? "invalid" : "unreadable")
-    configRevision = next === null ? "" : missing ? "missing" : Qt.md5(text)
     const classesChanged = next !== null && JSON.stringify(next.classes) !== JSON.stringify(classes)
     const imeChanged = next !== null && next.revealDuringIme !== revealDuringIme
     const effectChanged = next !== null && next.privacyEffect !== privacyEffect
@@ -163,6 +162,8 @@ Item {
     if (imeChanged) revealDuringIme = next.revealDuringIme
     if (effectChanged) privacyEffect = next.privacyEffect
     if (optionsChanged) renderOptions = next.options
+    // Revision listeners synchronously copy the complete settings into a clean draft.
+    configRevision = next === null ? "" : missing ? "missing" : Qt.md5(text)
     if (!configReady) {
       configReady = true
       if (socketPath) channel.connected = true
@@ -200,6 +201,13 @@ Item {
     retryTimer.interval = retryDelay
     retryDelay = Math.min(60000, retryDelay * 2)
     retryTimer.start()
+  }
+
+  function reconnect() {
+    if (!configReady || stopping || !socketPath || channel.connected) return
+    retryTimer.stop()
+    retryDelay = 1000
+    channel.connected = true
   }
 
   function rejectConnection() {

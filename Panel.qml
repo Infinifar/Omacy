@@ -40,21 +40,23 @@ Ui.Panel {
   readonly property bool ready: service?.configReady === true
   readonly property bool saving: service?.savingConfig === true
   readonly property bool changedElsewhere: ready && revision !== service.configRevision
-  readonly property bool dirty: draftRevealDuringIme !== baselineRevealDuringIme
+  readonly property bool dirty: !!pendingClass || !!pendingException
+    || draftRevealDuringIme !== baselineRevealDuringIme
     || draftPrivacyEffect !== baselinePrivacyEffect
     || JSON.stringify(draftOptions) !== JSON.stringify(baselineOptions)
     || JSON.stringify(draft) !== JSON.stringify(baselineClasses)
   readonly property var draftOptions: ({ blurStrength: draftBlurStrength, ignoredLayers: ignoredLayers, ignoredApps: ignoredApps,
                                          revealDuringComposition: draftRevealDuringComposition })
-  readonly property var available: opened ? Control.openClasses(Hyprland.toplevels.values, draft) : []
+  readonly property var available: opened ? Control.openClasses(Hyprland.toplevels.values, draft.concat(ignoredApps)) : []
   readonly property var appPreview: Control.protectedAppPreview(draft, showAllApps)
   readonly property var exceptionPreview: Control.protectedAppPreview(
     ignoredApps.map(name => ({ kind: "app", name: name })).concat(ignoredLayers.map(name => ({ kind: "layer", name: name }))), showAllExceptions)
-  readonly property var availableExceptions: opened ? Control.openClasses(Hyprland.toplevels.values, ignoredApps)
+  readonly property var availableExceptions: opened ? Control.openClasses(Hyprland.toplevels.values, ignoredApps.concat(draft))
     .map(name => ({ value: "app:" + name, label: name }))
     .concat((service?.recentLayers ?? []).filter(name => !ignoredLayers.includes(name))
       .map(name => ({ value: "layer:" + name, label: strings.t("settings.layerChoice").arg(name) }))) : []
   readonly property string protectionStatus: service?.backendStatus ?? "unavailable"
+  readonly property bool disconnected: protectionStatus === "unavailable" || protectionStatus === "unconfirmed"
   readonly property var popoutColors: Commons.Color.popups
   readonly property var spacing: Commons.Style.spacing
   readonly property var fontStyle: Commons.Style.font
@@ -67,6 +69,166 @@ Ui.Panel {
     color: Qt.darker(root.foreground, 1.4)
     font.family: root.fontStyle.family
     font.pixelSize: root.fontStyle.caption
+  }
+
+  component RuleEditor: ColumnLayout {
+    id: editor
+    required property bool exceptions
+    readonly property var preview: exceptions ? root.exceptionPreview : root.appPreview
+    readonly property var choices: exceptions ? root.availableExceptions : root.available
+    readonly property bool expanded: exceptions ? root.showAllExceptions : root.showAllApps
+    readonly property string prompt: exceptions
+      ? (choices.length ? "settings.openExceptions" : "settings.noOpenExceptions")
+      : (choices.length ? "settings.openApps" : "settings.noOpenApps")
+    Layout.fillWidth: true
+    spacing: root.spacing.xs
+
+    function add(value) {
+      if (exceptions) root.addEntries("", value)
+      else root.addEntries(value, "")
+    }
+    function contains(value) {
+      if (!exceptions) return root.draft.includes(value)
+      const entry = Control.exceptionEntry(value)
+      return !!entry && (entry.kind === "layer" ? root.ignoredLayers : root.ignoredApps).includes(entry.name)
+    }
+
+    ListView {
+      id: appList
+      Layout.fillWidth: true
+      readonly property int rows: Math.min(count, editor.exceptions ? 4 : 5)
+      Layout.preferredHeight: rows * rowHeight + Math.max(0, rows - 1) * spacing
+      visible: count > 0
+      model: editor.preview.items
+      clip: true
+      spacing: root.spacing.xs
+      boundsBehavior: Flickable.StopAtBounds
+      readonly property real rowHeight: Math.max(root.spacing.controlHeight, Commons.Style.space(30))
+      Controls.ScrollBar.vertical: Controls.ScrollBar {}
+
+      delegate: RowLayout {
+        id: entry
+        required property var modelData
+        readonly property bool isLayer: editor.exceptions && modelData.kind === "layer"
+        readonly property string appId: editor.exceptions ? modelData.name : modelData
+        required property int index
+        width: appList.width - Commons.Style.space(12)
+        height: appList.rowHeight
+        spacing: root.spacing.md
+
+        Item {
+          Layout.preferredWidth: Commons.Style.space(22)
+          Layout.preferredHeight: Layout.preferredWidth
+
+          Image {
+            id: icon
+            anchors.fill: parent
+            source: entry.isLayer ? "" : root.appIcon(entry.appId)
+            sourceSize: Qt.size(width * 2, height * 2)
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
+            visible: status === Image.Ready
+          }
+          Text {
+            anchors.centerIn: parent
+            visible: !icon.visible
+            text: "󰀻"
+            textFormat: Text.PlainText
+            color: root.foreground
+            font.family: root.fontStyle.family
+            font.pixelSize: root.fontStyle.icon
+          }
+        }
+
+        Text {
+          Layout.fillWidth: true
+          text: entry.isLayer ? strings.t("settings.layerChoice").arg(entry.appId) : entry.appId
+          textFormat: Text.PlainText
+          elide: Text.ElideRight
+          color: root.foreground
+          font.family: root.fontStyle.family
+          font.pixelSize: root.fontStyle.body
+        }
+        Ui.PanelActionButton {
+          iconText: "󰅖"
+          foreground: root.foreground
+          hoverColor: Commons.Color.urgent
+          focusable: true
+          enabled: !root.saving
+          Accessible.name: strings.t("settings.remove").arg(entry.appId)
+          onActiveFocusChanged: if (activeFocus) appList.positionViewAtIndex(entry.index, ListView.Contain)
+          onClicked: {
+            if (activeFocus) manual.forceActiveFocus()
+            if (editor.exceptions) root.removeException(entry.modelData)
+            else root.draft = root.draft.filter(value => value !== entry.appId)
+            root.saveStatus = ""
+          }
+        }
+      }
+    }
+
+    Ui.Button {
+      Layout.alignment: Qt.AlignLeft
+      visible: editor.preview.remaining > 0
+      text: editor.expanded ? strings.t("settings.collapseApps")
+        : strings.tn(editor.exceptions ? "settings.expandEntries" : "settings.expandApps", editor.preview.remaining)
+            .arg(Commons.I18n.formatNumber(editor.preview.remaining))
+      iconText: editor.expanded ? "󰅃" : "󰅀"
+      foreground: root.foreground
+      focusable: true
+      onClicked: {
+        if (editor.exceptions) root.showAllExceptions = !root.showAllExceptions
+        else root.showAllApps = !root.showAllApps
+        if (!editor.expanded) appList.positionViewAtBeginning()
+      }
+    }
+
+    Ui.Dropdown {
+      id: chooser
+      Layout.fillWidth: true
+      enabled: root.ready && editor.choices.length > 0 && !root.saving
+      showLabel: false
+      Accessible.name: strings.t(editor.prompt)
+      value: ""
+      options: [{ value: "", label: strings.t(editor.prompt) }]
+        .concat(editor.choices)
+      onChanged: function(value) {
+        chooser.value = ""
+        if (value) editor.add(value)
+      }
+    }
+
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: root.spacing.sm
+
+      Ui.TextField {
+        id: manual
+        Layout.fillWidth: true
+        foreground: root.foreground
+        enabled: root.ready && !root.saving
+        maximumLength: editor.exceptions ? 262 : 256
+        text: editor.exceptions ? root.pendingException : root.pendingClass
+        placeholderText: strings.t(editor.exceptions ? "settings.layerPlaceholder" : "settings.classPlaceholder")
+        Accessible.name: placeholderText
+        focus: !editor.exceptions
+        onTextEdited: {
+          if (editor.exceptions) root.pendingException = text
+          else root.pendingClass = text
+          root.saveStatus = ""
+        }
+        onAccepted: if (text) editor.add(text)
+      }
+
+      Ui.Button {
+        text: strings.t("settings.add")
+        foreground: root.foreground
+        focusable: true
+        bordered: true
+        enabled: root.ready && !root.saving && !!manual.text && !editor.contains(manual.text)
+        onClicked: editor.add(manual.text)
+      }
+    }
   }
 
   function appIcon(appClass) {
@@ -118,26 +280,24 @@ Ui.Panel {
     })
   }
 
-  function addClass(value) {
-    if (root.saving || root.draft.includes(value)) return false
-    const next = Control.readClasses(root.draft.concat([value]), root.draftRevealDuringIme, root.draftPrivacyEffect, root.draftOptions)
-    if (next === null) return false
-    root.draft = next
-    root.saveStatus = ""
-    return true
+  function withEntries(app, exception) {
+    return Control.withEntries(draft, draftOptions, app, exception, draftRevealDuringIme, draftPrivacyEffect)
   }
 
-  function addException(value) {
-    if (root.saving) return false
-    const item = Control.exceptionEntry(value)
-    if (!item) return false
-    const names = item.kind === "layer" ? root.ignoredLayers : root.ignoredApps
-    if (names.length >= 32 || names.includes(item.name)) return false
-    const next = names.concat([item.name]).sort()
-    if (item.kind === "layer") root.ignoredLayers = next
-    else root.ignoredApps = next
-    root.saveStatus = ""
-    return true
+  function addEntries(app, exception) {
+    if (!root.ready || root.saving) return
+    const next = withEntries(app, exception)
+    root.saveStatus = next.error ?? ""
+    if (next.error) return
+    if (app) {
+      root.draft = next.classes
+      if (app === root.pendingClass) root.pendingClass = ""
+    }
+    if (exception) {
+      root.ignoredLayers = next.options.ignoredLayers
+      root.ignoredApps = next.options.ignoredApps
+      if (exception === root.pendingException) root.pendingException = ""
+    }
   }
 
   function removeException(item) {
@@ -148,8 +308,13 @@ Ui.Panel {
 
   function save() {
     if (!root.ready || !root.dirty || root.saving || root.changedElsewhere || !root.revision) return
+    const next = withEntries(root.pendingClass, root.pendingException)
+    if (next.error) {
+      root.saveStatus = next.error
+      return
+    }
     root.waiting = true
-    const result = root.service.saveConfig(root.draft, root.revision, root.draftRevealDuringIme, root.draftPrivacyEffect, root.draftOptions)
+    const result = root.service.saveConfig(next.classes, root.revision, root.draftRevealDuringIme, root.draftPrivacyEffect, next.options)
     if (result) {
       root.waiting = false
       root.saveStatus = result
@@ -162,7 +327,7 @@ Ui.Panel {
       if (root.opened && !root.dirty) root.reloadDraft()
     }
     function onConfigRevisionChanged() {
-      if (root.opened && !root.dirty && !root.pendingClass && !root.pendingException && !root.waiting) root.reloadDraft()
+      if (root.opened && !root.dirty && !root.waiting) root.reloadDraft()
     }
     function onConfigSaveFinished(result) {
       if (!root.waiting) return
@@ -191,424 +356,265 @@ Ui.Panel {
 
     content: FocusScope {
       id: form
-      implicitHeight: fields.implicitHeight
+      implicitHeight: layout.implicitHeight
       focus: true
       LayoutMirroring.enabled: Commons.I18n.rightToLeft
       LayoutMirroring.childrenInherit: true
 
       Keys.onEscapePressed: root.close()
       ColumnLayout {
-        id: fields
+        id: layout
         anchors.fill: parent
         spacing: root.spacing.md
 
-        RowLayout {
-          Layout.fillWidth: true
-          spacing: root.spacing.md
-
-          SectionLabel {
-            text: strings.t("settings.title")
-          }
-          Text {
-            Layout.maximumWidth: fields.width / 2
-            visible: text !== ""
-            text: root.protectionStatus === "on" || root.protectionStatus === "off"
-              ? strings.t("status." + root.protectionStatus) : ""
-            textFormat: Text.PlainText
-            wrapMode: Text.WordWrap
-            color: root.foreground
-            opacity: 0.78
-            font.family: root.fontStyle.family
-            font.pixelSize: root.fontStyle.bodySmall
-          }
-        }
-
-        Text {
-          Layout.fillWidth: true
-          visible: root.draft.length === 0
-          text: strings.t("settings.empty")
-          textFormat: Text.PlainText
-          wrapMode: Text.WordWrap
-          color: root.foreground
-          font.family: root.fontStyle.family
-          font.pixelSize: root.fontStyle.body
-        }
-
-        ListView {
-          id: appList
+        Flickable {
+          id: scroll
           Layout.fillWidth: true
           Layout.fillHeight: true
           Layout.minimumHeight: 0
-          Layout.preferredHeight: Math.min(count * rowHeight + Math.max(0, count - 1) * spacing, Commons.Style.space(180))
-          visible: count > 0
-          model: root.appPreview.items
+          Layout.preferredHeight: fields.implicitHeight
           clip: true
-          spacing: root.spacing.xs
+          contentWidth: width
+          contentHeight: fields.implicitHeight
           boundsBehavior: Flickable.StopAtBounds
-          readonly property real rowHeight: Math.max(root.spacing.controlHeight, Commons.Style.space(30))
-          Controls.ScrollBar.vertical: Controls.ScrollBar {}
+          flickableDirection: Flickable.VerticalFlick
+          Controls.ScrollBar.vertical: Controls.ScrollBar {
+            policy: scroll.contentHeight > scroll.height ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AlwaysOff
+          }
 
-          delegate: RowLayout {
-            id: entry
-            required property string modelData
-            required property int index
-            width: appList.width - Commons.Style.space(12)
-            height: appList.rowHeight
+          // Keep keyboard navigation in view when the form is taller than the output.
+          function followFocus() {
+            const item = form.Window.window?.activeFocusItem
+            if (!item || scroll.contentHeight <= scroll.height) return
+            let ancestor = item
+            while (ancestor && ancestor !== fields) ancestor = ancestor.parent
+            if (!ancestor) return
+            const y = item.mapToItem(fields, 0, 0).y
+            if (y < contentY) contentY = Math.max(0, y)
+            else if (y + item.height > contentY + height)
+              contentY = Math.min(contentHeight - height, y + item.height - height)
+          }
+          Connections {
+            target: form.Window.window
+            function onActiveFocusItemChanged() { Qt.callLater(scroll.followFocus) }
+          }
+
+          Connections {
+            target: root
+            function onOpenedChanged() { if (root.opened) scroll.contentY = 0 }
+          }
+
+          ColumnLayout {
+            id: fields
+            width: scroll.width - (scroll.contentHeight > scroll.height ? Commons.Style.space(12) : 0)
             spacing: root.spacing.md
 
-            Item {
-              Layout.preferredWidth: Commons.Style.space(22)
-              Layout.preferredHeight: Layout.preferredWidth
+            ColumnLayout {
+              Layout.fillWidth: true
+              spacing: root.spacing.xs
+              visible: root.ready && (root.disconnected ||
+                (root.protectionStatus !== "pending" && !root.service?.extendedOverlayOptionsSupported))
 
-              Image {
-                id: icon
-                anchors.fill: parent
-                source: root.appIcon(entry.modelData)
-                sourceSize: Qt.size(width * 2, height * 2)
-                fillMode: Image.PreserveAspectFit
-                asynchronous: true
-                visible: status === Image.Ready
-              }
-              Text {
-                anchors.centerIn: parent
-                visible: !icon.visible
-                text: "󰀻"
-                textFormat: Text.PlainText
+              SectionLabel { text: strings.t("settings.installHelp") }
+              TextEdit {
+                id: installCommand
+                Layout.fillWidth: true
+                readOnly: true
+                selectByMouse: true
+                textFormat: TextEdit.PlainText
+                wrapMode: TextEdit.WrapAnywhere
                 color: root.foreground
                 font.family: root.fontStyle.family
-                font.pixelSize: root.fontStyle.icon
+                font.pixelSize: root.fontStyle.bodySmall
+                text: "python3 -I ~/.config/omarchy/plugins/io.github.infinifar.omacy/install.py"
+              }
+              RowLayout {
+                Layout.fillWidth: true
+                spacing: root.spacing.sm
+                Ui.Button {
+                  Layout.fillWidth: true
+                  text: strings.t(copyNotice.running ? "settings.copied" : "settings.copyInstall")
+                  focusable: true
+                  bordered: true
+                  Timer { id: copyNotice; interval: 1800 }
+                  onClicked: {
+                    installCommand.selectAll()
+                    installCommand.copy()
+                    installCommand.deselect()
+                    copyNotice.restart()
+                  }
+                }
+                Ui.Button {
+                  visible: root.disconnected
+                  text: strings.t("settings.reconnect")
+                  focusable: true
+                  onClicked: root.service.reconnect()
+                }
+              }
+            }
+
+            RowLayout {
+              Layout.fillWidth: true
+              spacing: root.spacing.md
+
+              SectionLabel {
+                text: strings.t("settings.title")
+              }
+              Text {
+                Layout.maximumWidth: fields.width / 2
+                visible: text !== ""
+                text: root.protectionStatus === "on" || root.protectionStatus === "off"
+                  ? strings.t("status." + root.protectionStatus) : ""
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                color: root.foreground
+                opacity: 0.78
+                font.family: root.fontStyle.family
+                font.pixelSize: root.fontStyle.bodySmall
               }
             }
 
             Text {
               Layout.fillWidth: true
-              text: entry.modelData
+              visible: root.draft.length === 0
+              text: strings.t("settings.empty")
               textFormat: Text.PlainText
-              elide: Text.ElideRight
+              wrapMode: Text.WordWrap
               color: root.foreground
               font.family: root.fontStyle.family
               font.pixelSize: root.fontStyle.body
             }
-            Ui.PanelActionButton {
-              iconText: "󰅖"
-              foreground: root.foreground
-              hoverColor: Commons.Color.urgent
-              focusable: true
-              enabled: !root.saving
-              Accessible.name: strings.t("settings.remove").arg(entry.modelData)
-              onActiveFocusChanged: if (activeFocus) appList.positionViewAtIndex(entry.index, ListView.Contain)
-              onClicked: {
-                if (activeFocus) manual.forceActiveFocus()
-                root.draft = root.draft.filter(value => value !== entry.modelData)
-                root.saveStatus = ""
-              }
-            }
-          }
-        }
 
-        Ui.Button {
-          Layout.alignment: Qt.AlignLeft
-          visible: root.appPreview.remaining > 0
-          text: root.showAllApps ? strings.t("settings.collapseApps")
-            : strings.tn("settings.expandApps", root.appPreview.remaining)
-                .arg(Commons.I18n.formatNumber(root.appPreview.remaining))
-          iconText: root.showAllApps ? "󰅃" : "󰅀"
-          foreground: root.foreground
-          focusable: true
-          onClicked: {
-            root.showAllApps = !root.showAllApps
-            if (!root.showAllApps) appList.positionViewAtBeginning()
-          }
-        }
+            RuleEditor { exceptions: false }
 
-        Ui.Dropdown {
-          id: chooser
-          Layout.fillWidth: true
-          enabled: root.ready && root.available.length > 0 && !root.saving
-          showLabel: false
-          value: ""
-          options: [{ value: "", label: strings.t(root.available.length ? "settings.openApps" : "settings.noOpenApps") }]
-            .concat(root.available)
-          onChanged: function(value) {
-            chooser.value = ""
-            if (value && !root.addClass(value)) root.saveStatus = "invalid"
-          }
-        }
+            ColumnLayout {
+              Layout.fillWidth: true
+              spacing: root.spacing.xs
 
-        RowLayout {
-          Layout.fillWidth: true
-          spacing: root.spacing.sm
+              SectionLabel { text: strings.t("settings.privacyEffect") }
 
-          Ui.TextField {
-            id: manual
-            Layout.fillWidth: true
-            foreground: root.foreground
-            enabled: root.ready && !root.saving
-            maximumLength: 256
-            text: root.pendingClass
-            placeholderText: strings.t("settings.classPlaceholder")
-            Accessible.name: placeholderText
-            focus: true
-            onTextEdited: root.pendingClass = text
-            onAccepted: if (root.addClass(text)) root.pendingClass = ""
-          }
-
-          Ui.Button {
-            text: strings.t("settings.add")
-            foreground: root.foreground
-            focusable: true
-            bordered: true
-            enabled: !root.saving && !!manual.text && !root.draft.includes(manual.text)
-                && Control.readClasses(root.draft.concat([manual.text]), root.draftRevealDuringIme, root.draftPrivacyEffect, root.draftOptions) !== null
-            onClicked: if (root.addClass(manual.text)) root.pendingClass = ""
-          }
-        }
-
-        ColumnLayout {
-          Layout.fillWidth: true
-          spacing: root.spacing.xs
-
-          SectionLabel { text: strings.t("settings.privacyEffect") }
-
-          Ui.Dropdown {
-            Layout.fillWidth: true
-            label: strings.t("settings.privacyEffect")
-            showLabel: false
-            options: [
-              { value: "theme", label: strings.t("settings.effectTheme") },
-              { value: "frosted", label: strings.t("settings.effectFrosted") },
-              { value: "window-blur", label: strings.t("settings.effectWindowBlur") }
-            ]
-            value: root.draftPrivacyEffect
-            foreground: root.foreground
-            enabled: root.ready && !root.saving
-            Accessible.name: label
-            onChanged: function(effect) {
-              root.draftPrivacyEffect = effect
-              root.saveStatus = ""
-            }
-          }
-
-          Text {
-            Layout.fillWidth: true
-            visible: ((root.draftPrivacyEffect === "frosted" && !root.service?.privacyEffectsSupported)
-                || (root.draftPrivacyEffect === "window-blur" && (!root.service?.windowBlurSupported
-                    || (root.draftBlurStrength !== 72 && !root.service?.extendedOverlayOptionsSupported))))
-              && ["on", "off", "empty"].includes(root.protectionStatus)
-            text: strings.t("settings.effectUpgrade")
-            textFormat: Text.PlainText
-            wrapMode: Text.WordWrap
-            color: root.foreground
-            font.family: root.fontStyle.family
-            font.pixelSize: root.fontStyle.bodySmall
-          }
-        }
-
-        SectionLabel {
-          visible: root.draftPrivacyEffect === "window-blur"
-          text: strings.t("settings.blurStrength")
-        }
-
-        Ui.Dropdown {
-          Layout.fillWidth: true
-          visible: root.draftPrivacyEffect === "window-blur"
-          label: strings.t("settings.blurStrength")
-          showLabel: false
-          options: [
-            { value: "52", label: strings.t("settings.blurLight") },
-            { value: "62", label: strings.t("settings.blurMedium") },
-            { value: "72", label: strings.t("settings.blurStrong") }
-          ]
-          value: String(root.draftBlurStrength)
-          foreground: root.foreground
-          enabled: root.ready && !root.saving
-          Accessible.name: label
-          onChanged: function(value) {
-            root.draftBlurStrength = Number(value)
-            root.saveStatus = ""
-          }
-        }
-
-        ColumnLayout {
-          Layout.fillWidth: true
-          spacing: root.spacing.xs
-
-          SectionLabel { text: strings.t("settings.ignoredLayers") }
-
-          ListView {
-            id: exceptionList
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.minimumHeight: 0
-            Layout.preferredHeight: Math.min(count * appList.rowHeight + Math.max(0, count - 1) * spacing, Commons.Style.space(140))
-            visible: count > 0
-            model: root.exceptionPreview.items
-            clip: true
-            spacing: root.spacing.xs
-            boundsBehavior: Flickable.StopAtBounds
-            Controls.ScrollBar.vertical: Controls.ScrollBar {}
-
-            delegate: RowLayout {
-              id: exceptionRow
-              required property var modelData
-              required property int index
-              width: exceptionList.width - Commons.Style.space(12)
-              height: appList.rowHeight
-              spacing: root.spacing.md
-
-              Item {
-                Layout.preferredWidth: Commons.Style.space(22)
-                Layout.preferredHeight: Layout.preferredWidth
-
-                Image {
-                  id: exceptionIcon
-                  anchors.fill: parent
-                  source: exceptionRow.modelData.kind === "app" ? root.appIcon(exceptionRow.modelData.name) : ""
-                  sourceSize: Qt.size(width * 2, height * 2)
-                  fillMode: Image.PreserveAspectFit
-                  asynchronous: true
-                  visible: status === Image.Ready
-                }
-                Text {
-                  anchors.centerIn: parent
-                  visible: !exceptionIcon.visible
-                  text: "󰀻"
-                  textFormat: Text.PlainText
-                  color: root.foreground
-                  font.family: root.fontStyle.family
-                  font.pixelSize: root.fontStyle.icon
+              Ui.Dropdown {
+                Layout.fillWidth: true
+                label: strings.t("settings.privacyEffect")
+                showLabel: false
+                options: [
+                  { value: "theme", label: strings.t("settings.effectTheme") },
+                  { value: "frosted", label: strings.t("settings.effectFrosted") },
+                  { value: "window-blur", label: strings.t("settings.effectWindowBlur") }
+                ]
+                value: root.draftPrivacyEffect
+                foreground: root.foreground
+                enabled: root.ready && !root.saving
+                Accessible.name: label
+                onChanged: function(effect) {
+                  root.draftPrivacyEffect = effect
+                  this.value = Qt.binding(() => root.draftPrivacyEffect)
+                  root.saveStatus = ""
                 }
               }
 
               Text {
                 Layout.fillWidth: true
-                text: exceptionRow.modelData.kind === "layer" ? strings.t("settings.layerChoice").arg(exceptionRow.modelData.name) : exceptionRow.modelData.name
+                visible: ((root.draftPrivacyEffect === "frosted" && !root.service?.privacyEffectsSupported)
+                    || (root.draftPrivacyEffect === "window-blur" && (!root.service?.windowBlurSupported
+                        || (root.draftBlurStrength !== 72 && !root.service?.extendedOverlayOptionsSupported))))
+                  && ["on", "off", "empty"].includes(root.protectionStatus)
+                text: strings.t("settings.effectUpgrade")
                 textFormat: Text.PlainText
-                elide: Text.ElideRight
+                wrapMode: Text.WordWrap
                 color: root.foreground
                 font.family: root.fontStyle.family
-                font.pixelSize: root.fontStyle.body
-              }
-              Ui.PanelActionButton {
-                iconText: "󰅖"
-                foreground: root.foreground
-                hoverColor: Commons.Color.urgent
-                focusable: true
-                enabled: !root.saving
-                Accessible.name: strings.t("settings.remove").arg(exceptionRow.modelData.name)
-                onActiveFocusChanged: if (activeFocus) exceptionList.positionViewAtIndex(exceptionRow.index, ListView.Contain)
-                onClicked: {
-                  if (activeFocus) manualException.forceActiveFocus()
-                  root.removeException(exceptionRow.modelData)
-                }
+                font.pixelSize: root.fontStyle.bodySmall
               }
             }
-          }
 
-          Ui.Button {
-            Layout.alignment: Qt.AlignLeft
-            visible: root.exceptionPreview.remaining > 0
-            text: root.showAllExceptions ? strings.t("settings.collapseApps")
-              : strings.tn("settings.expandEntries", root.exceptionPreview.remaining)
-                  .arg(Commons.I18n.formatNumber(root.exceptionPreview.remaining))
-            foreground: root.foreground
-            focusable: true
-            onClicked: {
-              root.showAllExceptions = !root.showAllExceptions
-              if (!root.showAllExceptions) exceptionList.positionViewAtBeginning()
+            SectionLabel {
+              visible: root.draftPrivacyEffect === "window-blur"
+              text: strings.t("settings.blurStrength")
             }
-          }
 
-          Ui.Dropdown {
-            Layout.fillWidth: true
-            value: ""
-            showLabel: false
-            enabled: root.ready && !root.saving && root.availableExceptions.length > 0
-            options: [{ value: "", label: strings.t(root.availableExceptions.length ? "settings.openExceptions" : "settings.noOpenExceptions") }]
-              .concat(root.availableExceptions)
-            onChanged: function(value) {
-              if (value && !root.addException(value)) root.saveStatus = "invalid"
-            }
-          }
-
-          RowLayout {
-            Layout.fillWidth: true
-            spacing: root.spacing.sm
-
-            Ui.TextField {
-              id: manualException
+            Ui.Dropdown {
               Layout.fillWidth: true
-              maximumLength: 262
+              visible: root.draftPrivacyEffect === "window-blur"
+              label: strings.t("settings.blurStrength")
+              showLabel: false
+              options: [
+                { value: "52", label: strings.t("settings.blurLight") },
+                { value: "62", label: strings.t("settings.blurMedium") },
+                { value: "72", label: strings.t("settings.blurStrong") }
+              ]
+              value: String(root.draftBlurStrength)
               foreground: root.foreground
               enabled: root.ready && !root.saving
-              text: root.pendingException
-              placeholderText: strings.t("settings.layerPlaceholder")
-              Accessible.name: placeholderText
-              onTextEdited: root.pendingException = text
-              onAccepted: if (root.addException(text)) root.pendingException = ""
+              Accessible.name: label
+              onChanged: function(value) {
+                root.draftBlurStrength = Number(value)
+                this.value = Qt.binding(() => String(root.draftBlurStrength))
+                root.saveStatus = ""
+              }
             }
 
-            Ui.Button {
-              text: strings.t("settings.add")
+            ColumnLayout {
+              Layout.fillWidth: true
+              spacing: root.spacing.xs
+
+              SectionLabel { text: strings.t("settings.ignoredLayers") }
+
+              RuleEditor { exceptions: true }
+
+              Text {
+                Layout.fillWidth: true
+                text: strings.t(!root.service?.extendedOverlayOptionsSupported && ["on", "off", "empty"].includes(root.protectionStatus)
+                    ? "settings.effectUpgrade" : "settings.layerDescription")
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                color: root.foreground
+                font.family: root.fontStyle.family
+                font.pixelSize: root.fontStyle.bodySmall
+              }
+            }
+
+            Ui.Toggle {
+              Layout.fillWidth: true
+              label: strings.t("settings.revealDuringIme")
+              description: strings.t(root.draftRevealDuringIme && !root.service?.typingHoverSupported
+                  && ["on", "off", "empty"].includes(root.protectionStatus)
+                ? "settings.imeUpgrade" : "settings.imeDescription")
               foreground: root.foreground
-              bordered: true
-              focusable: true
-              enabled: root.ready && !root.saving && Control.exceptionEntry(root.pendingException) !== null
-              onClicked: if (root.addException(manualException.text)) root.pendingException = ""
+              titleSize: root.fontStyle.body
+              enabled: root.ready && !root.saving
+              checked: root.draftRevealDuringIme
+              Accessible.role: Accessible.CheckBox
+              Accessible.name: label
+              Accessible.checkable: true
+              Accessible.checked: checked
+              Accessible.onToggleAction: if (enabled) clicked()
+              onClicked: {
+                root.draftRevealDuringIme = !root.draftRevealDuringIme
+                root.saveStatus = ""
+              }
             }
-          }
 
-          Text {
-            Layout.fillWidth: true
-            text: strings.t(!root.service?.extendedOverlayOptionsSupported && ["on", "off", "empty"].includes(root.protectionStatus)
-                ? "settings.effectUpgrade" : "settings.layerDescription")
-            textFormat: Text.PlainText
-            wrapMode: Text.WordWrap
-            color: root.foreground
-            font.family: root.fontStyle.family
-            font.pixelSize: root.fontStyle.bodySmall
-          }
-        }
-
-        Ui.Toggle {
-          Layout.fillWidth: true
-          label: strings.t("settings.revealDuringIme")
-          description: strings.t(root.draftRevealDuringIme && !root.service?.typingHoverSupported
-              && ["on", "off", "empty"].includes(root.protectionStatus)
-            ? "settings.imeUpgrade" : "settings.imeDescription")
-          foreground: root.foreground
-          titleSize: root.fontStyle.body
-          enabled: root.ready && !root.saving
-          checked: root.draftRevealDuringIme
-          Accessible.role: Accessible.CheckBox
-          Accessible.name: label
-          Accessible.checkable: true
-          Accessible.checked: checked
-          Accessible.onToggleAction: if (enabled) clicked()
-          onClicked: {
-            root.draftRevealDuringIme = !root.draftRevealDuringIme
-            root.saveStatus = ""
-          }
-        }
-
-        Ui.Toggle {
-          Layout.fillWidth: true
-          label: strings.t("settings.compositionHover")
-          description: strings.t(root.draftRevealDuringComposition && !root.service?.compositionHoverSupported
-              && ["on", "off", "empty"].includes(root.protectionStatus)
-            ? "settings.imeUpgrade" : "settings.compositionDescription")
-          foreground: root.foreground
-          titleSize: root.fontStyle.body
-          enabled: root.ready && !root.saving
-          checked: root.draftRevealDuringComposition
-          Accessible.role: Accessible.CheckBox
-          Accessible.name: label
-          Accessible.checkable: true
-          Accessible.checked: checked
-          Accessible.onToggleAction: if (enabled) clicked()
-          onClicked: {
-            root.draftRevealDuringComposition = !root.draftRevealDuringComposition
-            root.saveStatus = ""
+            Ui.Toggle {
+              Layout.fillWidth: true
+              label: strings.t("settings.compositionHover")
+              description: strings.t(root.draftRevealDuringComposition && !root.service?.compositionHoverSupported
+                  && ["on", "off", "empty"].includes(root.protectionStatus)
+                ? "settings.imeUpgrade" : "settings.compositionDescription")
+              foreground: root.foreground
+              titleSize: root.fontStyle.body
+              enabled: root.ready && !root.saving
+              checked: root.draftRevealDuringComposition
+              Accessible.role: Accessible.CheckBox
+              Accessible.name: label
+              Accessible.checkable: true
+              Accessible.checked: checked
+              Accessible.onToggleAction: if (enabled) clicked()
+              onClicked: {
+                root.draftRevealDuringComposition = !root.draftRevealDuringComposition
+                root.saveStatus = ""
+              }
+            }
           }
         }
 
@@ -635,9 +641,10 @@ Ui.Panel {
         }
 
         RowLayout {
-          Layout.alignment: Qt.AlignRight
+          Layout.fillWidth: true
           spacing: root.spacing.sm
           Ui.Button {
+            Layout.fillWidth: true
             visible: root.changedElsewhere || root.saveStatus === "conflict"
             enabled: !root.saving
             text: strings.t("settings.reload")
@@ -645,8 +652,9 @@ Ui.Panel {
             focusable: true
             onClicked: root.reloadDraft()
           }
+          Item { Layout.fillWidth: true; visible: !root.changedElsewhere && root.saveStatus !== "conflict" }
           Ui.Button {
-            text: strings.t(root.dirty || root.pendingClass ? "settings.cancel" : "settings.close")
+            text: strings.t(root.dirty ? "settings.cancel" : "settings.close")
             foreground: root.foreground
             focusable: true
             onClicked: root.close()

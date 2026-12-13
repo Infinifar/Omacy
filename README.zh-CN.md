@@ -12,19 +12,14 @@
 
 需要 **Omarchy 4.6**、**Hyprland 0.57.2** 及与当前合成器构建匹配的头文件、Python 3、CMake、pkg-config、支持 C++26 的编译器，以及 Wayland、json-c 和 GLES 开发文件。
 
-Omarchy 插件提供设置和开关。要启用窗口保护，还需单独构建并加载合成器模块。
+在当前 Hyprland 会话中运行以下两条命令。如果已通过插件市场安装 Omacy，只需运行第二条。也可以在设置面板中点击「复制安装命令」，粘贴到终端执行。
 
 ```sh
 omarchy plugin add https://github.com/Infinifar/Omacy.git --enable
-
-omacy_src="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/io.github.infinifar.omacy"
-omacy_build="${XDG_CACHE_HOME:-$HOME/.cache}/omacy/build"
-omacy_module="$HOME/.local/lib/omacy/omacy.so"
-cmake -S "$omacy_src" -B "$omacy_build" -DCMAKE_BUILD_TYPE=Release
-cmake --build "$omacy_build" --parallel 2
-install -Dm755 "$omacy_build/omacy.so" "$omacy_module"
-hyprctl plugin load "$omacy_module"
+python3 -I ~/.config/omarchy/plugins/io.github.infinifar.omacy/install.py
 ```
+
+安装脚本会核对 Hyprland ABI，在本机编译并加载 `~/.local/lib/omacy/omacy.so`。无需 sudo，脚本不联网、不修改桌面配置。渲染模块加载后，若顶栏仍显示警告，可点击「重新连接」。从源码目录运行 `python3 -I install.py` 也能安装模块，设置面板需单独更新。
 
 要在登录时自动加载模块，请把下面这行加到 `~/.config/hypr/hyprland.lua`，放在 Omarchy 默认配置之后。
 
@@ -35,10 +30,10 @@ hl.plugin.load(os.getenv("HOME") .. "/.local/lib/omacy/omacy.so")
 ## 使用
 
 - 左键点击顶栏的 Omacy 图标，开启或关闭保护。
-- 右键点击图标，或在 OmaPlug 里点 **OPEN**，即可编辑「受保护的应用」。名单默认显示前两项，其余可展开。点击「保存并应用」提交，按 Esc 放弃草稿。
+- 右键点击图标，或在 OmaPlug 里点 **OPEN**，即可编辑名单。两份名单默认各显示前两项，其余可展开。选中下拉菜单中的条目即可加入草稿，手动输入后可按回车继续添加。「保存并应用」会同时提交两个输入框里还没点「添加」的条目。如果有无效条目，整份草稿都会保留，方便修改。按 Esc 放弃草稿。
 - 把鼠标移到受保护的窗口上即可揭开内容。键盘焦点可以留在编辑器里。如果 Omarchy 在打字时隐藏光标，Omacy 会恢复遮挡，移动鼠标悬停在窗口上即可再次揭开。
-- 「隐私效果」可选「主题底色」（默认）、「毛玻璃」或「窗口虚化」，点击「保存并应用」生效。窗口虚化保留侧栏、对话区等大致轮廓。弹出菜单、子表面和不支持的缓冲区使用主题底色。更新效果后需要重新构建并加载渲染模块。
-- 「窗口虚化强度」可选「较轻」「适中」或「较强」。现在的「较强」等于上一版的「较轻」。
+- 「隐私效果」可选「主题底色」（默认）、「毛玻璃」或「窗口虚化」，点击「保存并应用」生效。窗口虚化保留侧栏、对话区等大致轮廓。弹出菜单、子表面和不支持的缓冲区使用主题底色。切换效果无需重新编译。
+- 「窗口虚化强度」可选「较轻」「适中」或「较强」。大号数字和图案在虚化后仍可能辨认。敏感窗口建议选择「主题底色」。
 - 在「不触发遮挡的应用和浮层」里选择打开的应用或最近出现过的浮层。也可以手动输入应用 ID，或用 `layer:` 加上 `hyprctl layers` 中的浮层标识。Omarchy 版 OpenLogi 操作环的标识是 `openlogi-omarchy-actions-ring`。
 - 「鼠标停在窗口内时，打字也保持显示」涵盖普通输入。独立的「输入法组字时暂停遮挡」仅在组字或选字时生效，即使光标已被隐藏。两项都以鼠标位置为准，默认关闭。
 
@@ -62,7 +57,18 @@ hyprctl -j clients | jq -r '.[] | [.class, .initialClass] | @tsv' | sort -u
 
 ## 更新与卸载
 
-运行 `omarchy plugin update io.github.infinifar.omacy` 更新界面组件。如果 Omarchy 仍在使用缓存的 QML，可运行 `omarchy restart shell`。原生模块有更新时，先卸载旧模块，再重新构建、替换并加载。
+先更新插件源码，再运行同一个安装命令。旧模块在编译期间继续工作。切换模块和重新连接期间，受保护的内容会短暂显示，请在私密环境中更新。
+
+```sh
+omarchy plugin update io.github.infinifar.omacy &&
+  python3 -I ~/.config/omarchy/plugins/io.github.infinifar.omacy/install.py
+```
+
+若加载失败，脚本会尝试恢复原模块。成功升级后，可用以下命令回退到上一个原生模块，界面和个人设置不变。若 Omarchy 仍在使用旧 QML，可运行 `omarchy restart shell`。
+
+```sh
+python3 -I ~/.config/omarchy/plugins/io.github.infinifar.omacy/install.py --rollback
+```
 
 卸载 Omacy 前，请从 Hyprland 配置中删掉可选的 `hl.plugin.load(...)` 行，然后运行以下命令。
 
@@ -70,7 +76,7 @@ hyprctl -j clients | jq -r '.[] | [.class, .initialClass] | @tsv' | sort -u
 omarchy plugin disable io.github.infinifar.omacy
 hyprctl plugin unload "$HOME/.local/lib/omacy/omacy.so"
 omarchy plugin remove io.github.infinifar.omacy
-rm -i -- "$HOME/.local/lib/omacy/omacy.so"
+rm -i -- "$HOME/.local/lib/omacy/omacy.so" "$HOME/.local/lib/omacy/omacy.previous.so"
 ```
 
 规则文件和上次保存的开关状态分别位于 XDG 配置目录和状态目录下的 `omacy` 子目录。
